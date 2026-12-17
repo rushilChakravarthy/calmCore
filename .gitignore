@@ -1,0 +1,16 @@
+.DS_Store
+# Unity (quest/)
+quest/[Ll]ibrary/
+quest/[Tt]emp/
+quest/[Oo]bj/
+quest/[Bb]uild/
+quest/[Bb]uilds/
+quest/[Ll]ogs/
+quest/[Uu]ser[Ss]ettings/
+quest/*.csproj
+quest/*.sln
+quest/.vs/
+quest/.idea/
+# QuestSim
+quest/QuestSim/bin/
+quest/QuestSim/obj/
