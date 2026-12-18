@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CalmCore device</title>
+  <link rel="stylesheet" href="style.css">
+  <style>
+    body { min-height: 100vh; display: flex; flex-direction: column; }
+    .stage { flex: 1; display: grid; place-items: center; padding: 24px; }
+    #cube {
+      width: min(50vw, 50vh); height: min(50vw, 50vh); border-radius: 24px;
+      background: hsl(190, 45%, 40%); transition: background 0.1s, transform 0.1s;
+    }
+    .big { font: 600 28px ui-monospace, Menlo, monospace; text-align: center; margin-top: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 24px; }
+    input[type=text] { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">CalmCore device</h1>
+    <span id="link" class="pill off">Connecting…</span>
+  </header>
+  <div class="stage">
+    <div>
+      <div id="cube" aria-label="Intensity"></div>
+      <div id="value" class="big">0.00</div>
+      <p id="rtt" class="hint" style="text-align:center">Round trip: …</p>
+    </div>
+  </div>
+  <div class="row">
+    <label for="name" class="hint" style="margin:0;align-self:center">Name</label>
+    <input id="name" type="text" maxlength="40">
+    <button id="rename" type="button">Rename</button>
+  </div>
+  <script src="device.js"></script>
+</body>
+</html>

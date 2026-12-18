@@ -7,7 +7,7 @@
 
   const $ = (id) => document.getElementById(id);
   const ui = {
-    link: $('link'), status: $('status'), addresses: $('addresses'),
+    link: $('link'), status: $('status'), addresses: $('addresses'), deviceLinks: $('device-links'),
     slider: $('slider'), value: $('value'), preview: $('preview'),
     ping: $('ping'), devices: $('devices'), empty: $('empty'), count: $('count'),
   };
@@ -70,6 +70,10 @@
     }));
     ui.addresses.replaceChildren(...(state.addresses.length
       ? state.addresses.map((a) => li(`${a}:${state.port}`))
+      : [li('No network address found. Is Wi-Fi on?')]));
+
+    ui.deviceLinks.replaceChildren(...(state.addresses.length
+      ? state.addresses.map((a) => li(`http://${a}:${state.port}/device`))
       : [li('No network address found. Is Wi-Fi on?')]));
 
     if (!dragging) {

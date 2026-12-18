@@ -63,7 +63,21 @@ All devices must be on the **same Wi-Fi network**. Campus or office Wi-Fi often
 blocks device-to-device traffic ("client isolation"). If nothing connects, use a
 phone hotspot or a small travel router for the session.
 
-## Later: connecting the devices
+## Quest or phone in 1 minute: the device page
+
+No app to install. With the hub running, look at the console: it shows an
+address like `http://192.168.1.20:8765/device`. Open that in the Quest's
+browser (or a phone's). The device shows up under Devices, and the big square
+follows the Intensity slider.
+
+If the page doesn't load on the Quest:
+- Mac and Quest must be on the same Wi-Fi. Campus and office Wi-Fi often block
+  devices from reaching each other; a phone hotspot avoids that.
+- The first time the hub starts, macOS asks whether to allow incoming
+  connections. Choose **Allow**. If you missed it: System Settings → Network →
+  Firewall → Options, and allow `dart`.
+
+## Later: the native apps
 
 You need on the Mac: [Flutter](https://docs.flutter.dev/get-started/install/macos),
 Xcode (for the iPhone build), Android Studio or the Android SDK (for the

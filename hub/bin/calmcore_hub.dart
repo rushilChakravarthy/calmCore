@@ -78,6 +78,9 @@ Future<void> main(List<String> args) async {
     ..writeln('CalmCore hub is running.')
     ..writeln('  Console:  $consoleUrl  (open this in a browser on this Mac)')
     ..writeln(
+      '  Quest or phone: open ${hub.addresses.map((a) => 'http://$a:${hub.boundPort}/device').join(' or ')} in its browser',
+    )
+    ..writeln(
       '  Devices connect to: ${hub.addresses.map((a) => '$a:${hub.boundPort}').join(', ')}',
     )
     ..writeln(

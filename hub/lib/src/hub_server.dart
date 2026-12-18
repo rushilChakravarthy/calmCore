@@ -202,28 +202,37 @@ class HubServer {
     'ico': 'image/x-icon',
   };
 
+  /// Pages any device on the network may open: the device page lets a
+  /// headset or phone browser join as a device. Everything else in [webRoot]
+  /// is the console and follows [allowRemoteConsole].
+  static const publicFiles = {'device.html', 'device.js', 'style.css'};
+
   Future<void> _serveFile(HttpRequest request) async {
     final response = request.response;
     final root = webRoot;
-    final rel = request.uri.path == '/'
-        ? 'index.html'
-        : request.uri.path.substring(1);
-    final file = root == null ? null : File('${root.path}/$rel');
-    final ok =
-        request.method == 'GET' &&
-        _consoleAllowed(request) &&
-        !rel.split('/').contains('..') &&
-        file != null &&
-        await file.exists();
-    if (!ok) {
-      response.statusCode = _consoleAllowed(request)
-          ? HttpStatus.notFound
-          : HttpStatus.forbidden;
-      if (!_consoleAllowed(request)) {
-        response.write(
-          'The CalmCore console only opens on the Mac running the hub.',
+    final rel = switch (request.uri.path) {
+      '/' => 'index.html',
+      '/device' || '/device/' => 'device.html',
+      final p => p.substring(1),
+    };
+    final allowed = publicFiles.contains(rel) || _consoleAllowed(request);
+    if (!allowed) {
+      response
+        ..statusCode = HttpStatus.forbidden
+        ..headers.contentType = ContentType.html
+        ..write(
+          '<p>The CalmCore console only opens on the Mac running the hub. '
+          'To join as a device, open <a href="/device">/device</a>.</p>',
         );
-      }
+      await response.close();
+      return;
+    }
+    final file = root == null ? null : File('${root.path}/$rel');
+    if (request.method != 'GET' ||
+        rel.split('/').contains('..') ||
+        file == null ||
+        !await file.exists()) {
+      response.statusCode = HttpStatus.notFound;
       await response.close();
       return;
     }

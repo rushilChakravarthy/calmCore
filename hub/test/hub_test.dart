@@ -187,6 +187,7 @@ void main() {
     setUp(() async {
       web = await Directory.systemTemp.createTemp('calmcore_web');
       await File('${web.path}/index.html').writeAsString('<h1>console</h1>');
+      await File('${web.path}/device.html').writeAsString('<h1>device</h1>');
       webHub = HubServer(port: 0, webRoot: web);
       await webHub.start();
     });
@@ -214,6 +215,7 @@ void main() {
         final (code, body) = await get('/');
         expect(code, 200);
         expect(body, contains('console'));
+        expect((await get('/device')).$2, contains('device'));
         expect((await get('/missing.js')).$1, 404);
         expect((await get('/../pubspec.yaml')).$1, 404);
       } finally {
