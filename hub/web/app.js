@@ -9,7 +9,8 @@
   const ui = {
     link: $('link'), status: $('status'), addresses: $('addresses'), deviceLinks: $('device-links'),
     slider: $('slider'), value: $('value'), preview: $('preview'),
-    ping: $('ping'), devices: $('devices'), empty: $('empty'), count: $('count'),
+    ping: $('ping'), pause: $('pause'), sessionState: $('session-state'),
+    sudsButtons: $('suds-buttons'), sudsLog: $('suds-log'), devices: $('devices'), empty: $('empty'), count: $('count'),
   };
   const ICONS = { quest: '🥽', phone: '📱', tool: '🛠️' };
 
@@ -49,6 +50,8 @@
     ui.link.textContent = on ? 'Connected to hub' : 'Hub not running. Retrying…';
     ui.link.className = `pill ${on ? 'on' : 'off'}`;
     ui.slider.disabled = !on;
+    ui.pause.disabled = !on;
+    for (const b of ui.sudsButtons.children) b.disabled = !on;
     ui.ping.disabled = !on || !state || state.devices.length === 0;
     if (!on) ui.empty.textContent = 'Start the hub on the Mac: dart run bin/calmcore_hub.dart';
     else ui.empty.textContent = 'Waiting for the Quest and phones to connect…';
@@ -73,13 +76,29 @@
       : [li('No network address found. Is Wi-Fi on?')]));
 
     ui.deviceLinks.replaceChildren(...(state.addresses.length
-      ? state.addresses.map((a) => li(`http://${a}:${state.port}/device`))
+      ? state.addresses.flatMap((a) => [
+        li(state.tlsPort ? `https://${a}:${state.tlsPort}/heights` : 'Heights scene needs HTTPS, which is off'),
+        li(`http://${a}:${state.port}/device`),
+      ])
       : [li('No network address found. Is Wi-Fi on?')]));
 
     if (!dragging) {
       ui.slider.value = state.intensity;
       setIntensityView(state.intensity);
     }
+
+    const paused = !!state.paused;
+    ui.pause.textContent = paused ? 'Resume' : 'Pause';
+    ui.pause.classList.toggle('resume', paused);
+    ui.sessionState.textContent = paused ? 'Paused' : 'Running';
+    ui.sessionState.className = `pill ${paused ? 'paused-banner' : 'on'}`;
+    ui.sudsLog.replaceChildren(...(state.suds || []).map((e) => {
+      const row = document.createElement('li');
+      const time = new Date(e.atMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      row.append(el('span', '', time), el('span', 'v', String(e.value)),
+        el('span', '', `intensity ${e.intensity.toFixed(2)}`), el('span', 'meta', e.source));
+      return row;
+    }));
 
     ui.count.textContent = state.devices.length;
     ui.empty.hidden = state.devices.length > 0;
@@ -117,6 +136,22 @@
   });
   ui.slider.addEventListener('change', () => { dragging = false; });
   ui.ping.addEventListener('click', () => send('console.pingAll'));
+  ui.pause.addEventListener('click', () => send(state && state.paused ? 'session.resume' : 'session.pause'));
+  for (let i = 0; i <= 10; i++) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = i;
+    b.disabled = true;
+    b.addEventListener('click', () => send('suds.report', { value: i }));
+    ui.sudsButtons.append(b);
+  }
+  // Space bar pauses or resumes, for speed in an emergency.
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && e.target === document.body) {
+      e.preventDefault();
+      ui.pause.click();
+    }
+  });
 
   // Keep "connected for" ticking between updates.
   setInterval(render, 1000);

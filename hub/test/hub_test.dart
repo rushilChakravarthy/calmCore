@@ -258,4 +258,56 @@ void main() {
       }
     });
   });
+
+  test('pause, resume and distress ratings', () async {
+    final quest = makeClient('Quest', Role.quest)
+      ..connectTo(HubAddress('127.0.0.1', hub.boundPort));
+    await waitFor(() => hub.devices.length == 1);
+    final raw = await WebSocket.connect(
+      'ws://127.0.0.1:${hub.boundPort}$kWsPath',
+    );
+    final seen = <Message>[];
+    raw.listen((m) => seen.add(Message.tryDecode(m)!));
+    raw.add(
+      Message(
+        MsgType.hello,
+        'x',
+        payload: {'name': 'Headset', 'role': Role.quest},
+      ).encode(),
+    );
+    await waitFor(() => hub.devices.length == 2);
+
+    // A device can pause, and everyone hears about it.
+    raw.add(Message(MsgType.sessionPause, 'x').encode());
+    await waitFor(() => hub.paused);
+    await waitFor(
+      () => seen.any(
+        (m) => m.type == MsgType.sessionState && m.payload['paused'] == true,
+      ),
+    );
+
+    // A device cannot resume; only the console can.
+    raw.add(Message(MsgType.sessionResume, 'x').encode());
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(hub.paused, isTrue);
+    hub.setPaused(false);
+    await waitFor(
+      () => seen.any(
+        (m) => m.type == MsgType.sessionState && m.payload['paused'] == false,
+      ),
+    );
+
+    hub.setIntensity(0.5);
+    hub.reportSuds(7.4);
+    raw.add(Message(MsgType.sudsReport, 'x', payload: {'value': 42}).encode());
+    await waitFor(() => hub.sudsLog.length == 2);
+    expect(hub.sudsLog.first.value, 7);
+    expect(hub.sudsLog.first.intensity, 0.5);
+    expect(hub.sudsLog.last.value, 10);
+    expect(hub.sudsLog.last.source, 'Headset');
+    expect(hub.consoleState()['paused'], isFalse);
+    expect((hub.consoleState()['suds'] as List).first['value'], 10);
+    await raw.close();
+    expect(quest.status, ClientStatus.connected);
+  });
 }

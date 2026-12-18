@@ -85,3 +85,16 @@ button:disabled { opacity: 0.4; cursor: default; }
 .rtt.good { color: var(--good); }
 .rtt.warn { color: var(--warn); }
 .rtt.bad { color: var(--bad); }
+h3 { font-size: 14px; margin: 16px 0 8px; }
+button.danger { border-color: var(--bad); color: var(--bad); font-weight: 600; padding: 8px 20px; }
+button.danger.resume { border-color: var(--good); color: var(--good); }
+.suds { display: grid; grid-template-columns: repeat(11, 1fr); gap: 6px; }
+.suds button { padding: 8px 0; font-weight: 600; }
+.log { list-style: none; padding: 0; margin: 10px 0 0; max-height: 220px; overflow-y: auto; }
+.log li {
+  display: flex; gap: 12px; padding: 4px 0; border-top: 1px solid var(--line);
+  font: 13px ui-monospace, Menlo, monospace;
+}
+.log li:first-child { border-top: none; }
+.log .v { font-weight: 700; width: 2.5em; }
+.paused-banner { color: var(--warn); border-color: var(--warn); }

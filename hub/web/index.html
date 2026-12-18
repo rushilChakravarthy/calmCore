@@ -16,10 +16,22 @@
     <section class="card" id="hub-card">
       <h2>Hub</h2>
       <dl id="status"></dl>
-      <p class="hint">Quest or phone: open this in its web browser to join as a device:</p>
+      <p class="hint">On the Quest, open the heights scene (<code>/heights</code>) in the browser. <code>/device</code> is a simple test page for a phone or headset.</p>
       <ul id="device-links" class="addresses"></ul>
       <p class="hint">If the CalmCore app on a device can't find the hub, type this address on it:</p>
       <ul id="addresses" class="addresses"></ul>
+    </section>
+
+    <section class="card" id="session-card">
+      <div class="card-head">
+        <h2>Session <span id="session-state" class="pill on">Running</span></h2>
+        <button id="pause" type="button" class="danger" disabled>Pause</button>
+      </div>
+      <p class="hint">Pause turns the headset to a calm, neutral view straight away. The user can also pause from the headset by squeezing both grip buttons. Only you can resume.</p>
+      <h3>Distress rating (SUDS 0–10)</h3>
+      <div id="suds-buttons" class="suds"></div>
+      <p class="hint">Ask "how anxious do you feel, 0 to 10?" and tap the answer. It's logged with the intensity at that moment.</p>
+      <ul id="suds-log" class="log"></ul>
     </section>
 
     <section class="card">
@@ -29,7 +41,7 @@
         <input id="slider" type="range" min="0" max="1" step="0.01" value="0" aria-label="Exposure intensity" disabled>
         <output id="value" for="slider">0.00</output>
       </div>
-      <p class="hint">Moves the cube in the headset and the square on the phones, live.</p>
+      <p class="hint">In the heights scene this is the height: 0 is the ground, 1 is about 80 m up. The phones' square follows it too.</p>
     </section>
 
     <section class="card">

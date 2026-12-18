@@ -30,6 +30,20 @@ class ConnectedDevice {
   bool ready = false;
 }
 
+class SudsEntry {
+  const SudsEntry({
+    required this.at,
+    required this.value,
+    required this.intensity,
+    required this.source,
+  });
+
+  final DateTime at;
+  final int value;
+  final double intensity;
+  final String source;
+}
+
 class HubServer {
   HubServer({
     this.port = kHubPort,
@@ -37,7 +51,17 @@ class HubServer {
     this.pingEvery = const Duration(seconds: 2),
     this.webRoot,
     this.allowRemoteConsole = false,
+    this.tls,
+    this.tlsPort = kHubTlsPort,
   });
+
+  /// Certificate for the HTTPS listener. The headset browser only allows
+  /// VR (WebXR) on https pages, so the heights scene is opened over this.
+  /// Null: no HTTPS.
+  final SecurityContext? tls;
+
+  /// Port for HTTPS and wss. Use 0 in tests.
+  final int tlsPort;
 
   /// Port to listen on. Use 0 in tests to pick a free one.
   final int port;
@@ -60,6 +84,7 @@ class HubServer {
   static const String _from = 'hub';
 
   HttpServer? _http;
+  HttpServer? _https;
   Timer? _pingTimer;
   final _clock = Stopwatch();
   final _sockets = <String, ConnectedDevice>{};
@@ -86,12 +111,25 @@ class HubServer {
   /// The port actually bound (useful when [port] is 0).
   int get boundPort => _http?.port ?? port;
 
+  /// The HTTPS port actually bound, or null when HTTPS is off.
+  int? get boundTlsPort => _https?.port;
+
   Future<void> start() async {
     if (_http != null) return;
     _clock.start();
     final http = await HttpServer.bind(InternetAddress.anyIPv4, port);
     _http = http;
     http.listen(_handleRequest, onError: (Object _) {});
+    final context = tls;
+    if (context != null) {
+      final https = await HttpServer.bindSecure(
+        InternetAddress.anyIPv4,
+        tlsPort,
+        context,
+      );
+      _https = https;
+      https.listen(_handleRequest, onError: (Object _) {});
+    }
     _pingTimer = Timer.periodic(pingEvery, (_) => pingAll());
     // Coalesce bursts of changes into at most ~20 console updates a second.
     _consoleSub ??= _changes.stream.listen(
@@ -121,6 +159,8 @@ class HubServer {
     _pendingPings.clear();
     await _http?.close(force: true);
     _http = null;
+    await _https?.close(force: true);
+    _https = null;
     _notify();
   }
 
@@ -141,6 +181,40 @@ class HubServer {
       );
       _send(device, MsgType.ping, {'id': id, 'lastRttMs': device.rttMs});
     }
+  }
+
+  bool _paused = false;
+  final _suds = <SudsEntry>[];
+
+  /// True while the session is paused: devices show a calm, neutral view.
+  bool get paused => _paused;
+
+  /// Distress ratings (SUDS, 0 to 10) reported this run, oldest first.
+  List<SudsEntry> get sudsLog => List.unmodifiable(_suds);
+
+  /// Pauses or resumes the session and tells every device.
+  /// [by] says who asked, e.g. 'console' or a device name.
+  void setPaused(bool value, {String by = 'console'}) {
+    if (_paused == value) return;
+    _paused = value;
+    for (final device in devices) {
+      _send(device, MsgType.sessionState, {'paused': _paused, 'by': by});
+    }
+    _notify();
+  }
+
+  /// Records a distress rating (clamped to 0..10, whole numbers).
+  void reportSuds(num value, {String source = 'console'}) {
+    _suds.add(
+      SudsEntry(
+        at: DateTime.now(),
+        value: value.round().clamp(0, 10),
+        intensity: _intensity,
+        source: source,
+      ),
+    );
+    if (_suds.length > 500) _suds.removeAt(0);
+    _notify();
   }
 
   /// Sets the exposure intensity (clamped to 0..1) and sends it to everyone.
@@ -205,7 +279,15 @@ class HubServer {
   /// Pages any device on the network may open: the device page lets a
   /// headset or phone browser join as a device. Everything else in [webRoot]
   /// is the console and follows [allowRemoteConsole].
-  static const publicFiles = {'device.html', 'device.js', 'style.css'};
+  static bool isPublicFile(String rel) =>
+      const {
+        'device.html',
+        'device.js',
+        'scene.html',
+        'scene.js',
+        'style.css',
+      }.contains(rel) ||
+      rel.startsWith('vendor/');
 
   Future<void> _serveFile(HttpRequest request) async {
     final response = request.response;
@@ -213,9 +295,10 @@ class HubServer {
     final rel = switch (request.uri.path) {
       '/' => 'index.html',
       '/device' || '/device/' => 'device.html',
+      '/heights' => 'scene.html',
       final p => p.substring(1),
     };
-    final allowed = publicFiles.contains(rel) || _consoleAllowed(request);
+    final allowed = isPublicFile(rel) || _consoleAllowed(request);
     if (!allowed) {
       response
         ..statusCode = HttpStatus.forbidden
@@ -266,6 +349,13 @@ class HubServer {
         if (value is num) setIntensity(value.toDouble());
       case MsgType.consolePingAll:
         pingAll();
+      case MsgType.sessionPause:
+        setPaused(true);
+      case MsgType.sessionResume:
+        setPaused(false);
+      case MsgType.sudsReport:
+        final value = msg.payload['value'];
+        if (value is num) reportSuds(value);
     }
   }
 
@@ -273,10 +363,21 @@ class HubServer {
   Map<String, dynamic> consoleState() => {
     'hubName': hubName,
     'port': boundPort,
+    'tlsPort': boundTlsPort,
     'protocol': kProtocolVersion,
     'addresses': addresses,
     'status': statusLines,
     'intensity': _intensity,
+    'paused': _paused,
+    'suds': [
+      for (final e in _suds.reversed.take(50))
+        {
+          'atMs': e.at.millisecondsSinceEpoch,
+          'value': e.value,
+          'intensity': e.intensity,
+          'source': e.source,
+        },
+    ],
     'devices': [
       for (final d in devices)
         {
@@ -339,9 +440,17 @@ class HubServer {
           'hubName': hubName,
           'protocol': kProtocolVersion,
           'intensity': _intensity,
+          'paused': _paused,
         });
         _notify();
         pingAll();
+      case MsgType.sessionPause:
+        // A device (e.g. the headset's pause gesture) can only pause, never
+        // resume: resuming is the therapist's call.
+        setPaused(true, by: device.name);
+      case MsgType.sudsReport:
+        final value = msg.payload['value'];
+        if (value is num) reportSuds(value, source: device.name);
       case MsgType.pong:
         final pending = _pendingPings.remove(msg.payload['id']);
         if (pending == null || pending.deviceId != device.id) return;

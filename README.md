@@ -63,6 +63,28 @@ All devices must be on the **same Wi-Fi network**. Campus or office Wi-Fi often
 blocks device-to-device traffic ("client isolation"). If nothing connects, use a
 phone hotspot or a small travel router for the session.
 
+## The heights scene on the Quest
+
+1. Start the hub on the Mac (above). The console shows an address like
+   `https://192.168.1.20:8443/heights`.
+2. On the Quest, open the **Browser** app and type that address.
+3. The first time, the browser warns that the connection isn't private,
+   because the hub makes its own certificate. Choose **Advanced**, then
+   **Proceed**. This is expected on your own network.
+4. Press **Enter VR**. You're standing on an open glass lift on the side of a
+   tower, above a city.
+5. On the Mac console:
+   - **Intensity** sets the height: 0 is the street, 1 is about 80 m up. The
+     lift travels there slowly (1.5 m per second).
+   - **Pause** switches the headset to a calm, neutral room at once. The
+     Space bar does the same. Only the console can resume.
+   - **Distress rating** buttons (0 to 10) log the answer with the height at
+     that moment.
+6. The user can pause from the headset by squeezing **both grip buttons**.
+   If the headset loses the hub for 6 seconds, it shows the calm room too.
+
+Turn the Quest's volume up: wind gets louder with height.
+
 ## Quest or phone in 1 minute: the device page
 
 No app to install. With the hub running, look at the console: it shows an

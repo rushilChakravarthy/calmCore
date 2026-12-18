@@ -14,6 +14,9 @@ const int kProtocolVersion = 1;
 /// TCP port the Mac hub listens on for WebSocket connections.
 const int kHubPort = 8765;
 
+/// HTTPS (and wss) port. The headset's browser needs https for VR.
+const int kHubTlsPort = 8443;
+
 /// WebSocket path on the hub.
 const String kWsPath = '/ws';
 
@@ -34,6 +37,10 @@ abstract final class MsgType {
   static const pong = 'pong'; // client -> hub
   static const intensitySet = 'intensity.set'; // hub -> client
   static const hubBeacon = 'hub.beacon'; // hub -> UDP broadcast
+  static const sessionState = 'session.state'; // hub -> device
+  static const sessionPause = 'session.pause'; // console or device -> hub
+  static const sessionResume = 'session.resume'; // console -> hub
+  static const sudsReport = 'suds.report'; // console or device -> hub
   static const consoleState = 'console.state'; // hub -> console
   static const consolePingAll = 'console.pingAll'; // console -> hub
 }
