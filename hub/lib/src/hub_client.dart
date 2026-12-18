@@ -1,6 +1,5 @@
-// Client side of the connection, used by the Android and iPhone apps
-// (and by bin/fake_client.dart for testing). The Quest has a C# twin of this
-// in quest/Assets/CalmCore/Scripts/Net/HubConnection.cs.
+// A device connection in Dart, used by bin/fake_client.dart and the tests.
+// The browser pages do the same in JavaScript (web/device.js, web/scene.js).
 
 import 'dart:async';
 import 'dart:io';

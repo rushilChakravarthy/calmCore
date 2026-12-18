@@ -5,7 +5,7 @@
 // `ts` is the sender's clock in milliseconds since the Unix epoch.
 // See protocol/README.md at the repository root for the full list.
 //
-// Plain Dart, shared by the hub and the phone app.
+// Plain Dart. The browser pages (web/*.js) speak the same JSON.
 
 import 'dart:convert';
 
@@ -23,12 +23,6 @@ const String kWsPath = '/ws';
 /// WebSocket path for the therapist console (the web page).
 const String kConsolePath = '/console';
 
-/// UDP port the hub broadcasts its discovery beacon to.
-const int kBeaconPort = 8766;
-
-/// Bonjour / mDNS service type the hub advertises (used by iPhone and Android).
-const String kBonjourType = '_calmcore._tcp';
-
 /// Message types.
 abstract final class MsgType {
   static const hello = 'hello'; // client -> hub
@@ -36,10 +30,11 @@ abstract final class MsgType {
   static const ping = 'ping'; // hub -> client
   static const pong = 'pong'; // client -> hub
   static const intensitySet = 'intensity.set'; // hub -> client
-  static const hubBeacon = 'hub.beacon'; // hub -> UDP broadcast
   static const sessionState = 'session.state'; // hub -> device
   static const sessionPause = 'session.pause'; // console or device -> hub
   static const sessionResume = 'session.resume'; // console -> hub
+  static const intensityRequest = 'intensity.request'; // device -> hub
+  static const headsetControl = 'session.headsetControl'; // console -> hub
   static const sudsReport = 'suds.report'; // console or device -> hub
   static const consoleState = 'console.state'; // hub -> console
   static const consolePingAll = 'console.pingAll'; // console -> hub

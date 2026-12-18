@@ -184,6 +184,29 @@ class HubServer {
   }
 
   bool _paused = false;
+  bool _headsetControl = false;
+
+  /// True when the person in the headset may change the height themselves.
+  bool get headsetControl => _headsetControl;
+
+  /// Lets (or stops) devices change the intensity with `intensity.request`.
+  void setHeadsetControl(bool value) {
+    if (_headsetControl == value) return;
+    _headsetControl = value;
+    _broadcastSession('console');
+  }
+
+  void _broadcastSession(String by) {
+    for (final device in devices) {
+      _send(device, MsgType.sessionState, {
+        'paused': _paused,
+        'headsetControl': _headsetControl,
+        'by': by,
+      });
+    }
+    _notify();
+  }
+
   final _suds = <SudsEntry>[];
 
   /// True while the session is paused: devices show a calm, neutral view.
@@ -197,10 +220,7 @@ class HubServer {
   void setPaused(bool value, {String by = 'console'}) {
     if (_paused == value) return;
     _paused = value;
-    for (final device in devices) {
-      _send(device, MsgType.sessionState, {'paused': _paused, 'by': by});
-    }
-    _notify();
+    _broadcastSession(by);
   }
 
   /// Records a distress rating (clamped to 0..10, whole numbers).
@@ -353,6 +373,8 @@ class HubServer {
         setPaused(true);
       case MsgType.sessionResume:
         setPaused(false);
+      case MsgType.headsetControl:
+        setHeadsetControl(msg.payload['enabled'] == true);
       case MsgType.sudsReport:
         final value = msg.payload['value'];
         if (value is num) reportSuds(value);
@@ -369,6 +391,7 @@ class HubServer {
     'status': statusLines,
     'intensity': _intensity,
     'paused': _paused,
+    'headsetControl': _headsetControl,
     'suds': [
       for (final e in _suds.reversed.take(50))
         {
@@ -441,6 +464,7 @@ class HubServer {
           'protocol': kProtocolVersion,
           'intensity': _intensity,
           'paused': _paused,
+          'headsetControl': _headsetControl,
         });
         _notify();
         pingAll();
@@ -451,6 +475,13 @@ class HubServer {
       case MsgType.sudsReport:
         final value = msg.payload['value'];
         if (value is num) reportSuds(value, source: device.name);
+      case MsgType.intensityRequest:
+        // The headset may pick a height only while the console allows it,
+        // and never while paused.
+        final value = msg.payload['value'];
+        if (_headsetControl && !_paused && value is num) {
+          setIntensity(value.toDouble());
+        }
       case MsgType.pong:
         final pending = _pendingPings.remove(msg.payload['id']);
         if (pending == null || pending.deviceId != device.id) return;

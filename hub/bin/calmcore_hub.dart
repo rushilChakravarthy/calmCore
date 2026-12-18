@@ -44,26 +44,10 @@ Future<void> main(List<String> args) async {
     stderr.writeln('Is the hub already running? Close it, or use --port 8770.');
     exit(1);
   }
-
-  final beacon = BeaconSender(hubName: hub.hubName, hubPort: hub.boundPort);
-  final bonjour = BonjourAdvertiser(hubName: hub.hubName, port: hub.boundPort);
-  hub.statusLines['Server'] = 'Listening on port ${hub.boundPort}';
+  hub.statusLines['Console and test page'] = 'Port ${hub.boundPort}';
   hub.statusLines['Headset (HTTPS)'] = hub.boundTlsPort != null
-      ? 'On, port ${hub.boundTlsPort}'
+      ? 'Port ${hub.boundTlsPort}'
       : 'Off: ${tls.problem}';
-  try {
-    await beacon.start();
-    hub.statusLines['Quest discovery'] = 'Broadcasting on UDP $kBeaconPort';
-  } on Object catch (e) {
-    hub.statusLines['Quest discovery'] = 'Off: $e';
-  }
-  try {
-    await bonjour.start();
-    hub.statusLines['Phone discovery'] = 'Advertising $kBonjourType';
-  } on Object catch (e) {
-    hub.statusLines['Phone discovery'] =
-        'Off: ${e is UnsupportedError ? e.message : e}';
-  }
 
   Future<void> refreshAddresses() async {
     try {
@@ -89,10 +73,7 @@ Future<void> main(List<String> args) async {
       '  Quest heights scene: ${hub.boundTlsPort == null ? 'needs HTTPS (off)' : hub.addresses.map((a) => 'https://$a:${hub.boundTlsPort}/heights').join(' or ')}',
     )
     ..writeln(
-      '  Quest or phone: open ${hub.addresses.map((a) => 'http://$a:${hub.boundPort}/device').join(' or ')} in its browser',
-    )
-    ..writeln(
-      '  Devices connect to: ${hub.addresses.map((a) => '$a:${hub.boundPort}').join(', ')}',
+      '  Test page for any device: open ${hub.addresses.map((a) => 'http://$a:${hub.boundPort}/device').join(' or ')} in its browser',
     )
     ..writeln(
       '  ${hub.statusLines.entries.map((e) => '${e.key}: ${e.value}').join('\n  ')}',
@@ -117,8 +98,6 @@ Future<void> main(List<String> args) async {
   }
 
   ProcessSignal.sigint.watch().listen((_) async {
-    beacon.stop();
-    bonjour.stop();
     await hub.dispose();
     exit(0);
   });

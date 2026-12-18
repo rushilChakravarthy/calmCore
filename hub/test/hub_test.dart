@@ -153,33 +153,6 @@ void main() {
     }
   });
 
-  test('beacon listener finds the hub', () async {
-    // Use a free port so the test does not clash with a real hub.
-    final probe = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final beaconPort = probe.port;
-    probe.close();
-
-    final listener = BeaconListener(beaconPort: beaconPort);
-    await listener.start();
-    final first = listener.found.first;
-    final sender = BeaconSender(
-      hubName: 'Test hub',
-      hubPort: 8765,
-      beaconPort: beaconPort,
-      every: const Duration(milliseconds: 100),
-      extraTargets: [InternetAddress.loopbackIPv4],
-    );
-    await sender.start();
-    try {
-      final found = await first.timeout(const Duration(seconds: 3));
-      expect(found.port, 8765);
-      expect(found.name, 'Test hub');
-    } finally {
-      sender.stop();
-      await listener.dispose();
-    }
-  });
-
   group('web console', () {
     late HubServer webHub;
     late Directory web;
@@ -309,5 +282,37 @@ void main() {
     expect((hub.consoleState()['suds'] as List).first['value'], 10);
     await raw.close();
     expect(quest.status, ClientStatus.connected);
+  });
+
+  test('headset can choose the height only when allowed', () async {
+    final raw = await WebSocket.connect(
+      'ws://127.0.0.1:${hub.boundPort}$kWsPath',
+    );
+    raw.listen((_) {});
+    raw.add(
+      Message(
+        MsgType.hello,
+        'x',
+        payload: {'name': 'Headset', 'role': Role.quest},
+      ).encode(),
+    );
+    await waitFor(() => hub.devices.length == 1);
+    raw.add(
+      Message(MsgType.intensityRequest, 'x', payload: {'value': 0.5}).encode(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(hub.intensity, 0);
+    hub.setHeadsetControl(true);
+    raw.add(
+      Message(MsgType.intensityRequest, 'x', payload: {'value': 0.5}).encode(),
+    );
+    await waitFor(() => hub.intensity == 0.5);
+    hub.setPaused(true);
+    raw.add(
+      Message(MsgType.intensityRequest, 'x', payload: {'value': 0.9}).encode(),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(hub.intensity, 0.5);
+    await raw.close();
   });
 }

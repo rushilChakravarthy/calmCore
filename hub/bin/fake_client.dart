@@ -1,6 +1,6 @@
 // Pretend to be a device, to test the hub without a headset or phone:
-//   dart run bin/fake_client.dart                 (find the hub by beacon)
-//   dart run bin/fake_client.dart 192.168.1.20    (connect to this address)
+//   dart run bin/fake_client.dart                 (this Mac)
+//   dart run bin/fake_client.dart 192.168.1.20    (another computer)
 import 'dart:io';
 
 import 'package:calmcore_hub/calmcore_hub.dart';
@@ -23,17 +23,11 @@ Future<void> main(List<String> args) async {
     }
   });
 
-  if (args.isNotEmpty) {
-    final address = HubAddress.parse(args.first);
-    if (address == null) {
-      stderr.writeln('Could not read address "${args.first}"');
-      exit(64);
-    }
-    client.connectTo(address);
-  } else {
-    stdout.writeln('Listening for the hub beacon on UDP $kBeaconPort…');
-    final listener = BeaconListener();
-    await listener.start();
-    listener.found.listen(client.connectTo);
+  final text = args.isNotEmpty ? args.first : '127.0.0.1';
+  final address = HubAddress.parse(text);
+  if (address == null) {
+    stderr.writeln('Could not read address "$text"');
+    exit(64);
   }
+  client.connectTo(address);
 }

@@ -7,11 +7,17 @@
 
   const $ = (id) => document.getElementById(id);
   const ui = {
-    link: $('link'), status: $('status'), addresses: $('addresses'), deviceLinks: $('device-links'),
-    slider: $('slider'), value: $('value'), preview: $('preview'),
+    link: $('link'), status: $('status'), deviceLinks: $('device-links'),
+    slider: $('slider'), value: $('value'),
     ping: $('ping'), pause: $('pause'), sessionState: $('session-state'),
-    sudsButtons: $('suds-buttons'), sudsLog: $('suds-log'), devices: $('devices'), empty: $('empty'), count: $('count'),
+    sudsButtons: $('suds-buttons'), sudsLog: $('suds-log'),
+    levels: $('levels'), headsetControl: $('headset-control'), devices: $('devices'), empty: $('empty'), count: $('count'),
   };
+  const MAX_HEIGHT = 200; // metres at intensity 1, same as the scene
+  const LEVELS = [
+    [0, 'Street'], [4, '4 m · 1 floor'], [10, '10 m · 3 floors'], [20, '20 m'],
+    [40, '40 m'], [80, '80 m'], [120, '120 m'], [200, '200 m'],
+  ];
   const ICONS = { quest: '🥽', phone: '📱', tool: '🛠️' };
 
   let socket = null;
@@ -51,6 +57,8 @@
     ui.link.className = `pill ${on ? 'on' : 'off'}`;
     ui.slider.disabled = !on;
     ui.pause.disabled = !on;
+    ui.headsetControl.disabled = !on;
+    for (const b of ui.levels.children) b.disabled = !on;
     for (const b of ui.sudsButtons.children) b.disabled = !on;
     ui.ping.disabled = !on || !state || state.devices.length === 0;
     if (!on) ui.empty.textContent = 'Start the hub on the Mac: dart run bin/calmcore_hub.dart';
@@ -58,10 +66,9 @@
   }
 
   function setIntensityView(v) {
-    ui.value.textContent = v.toFixed(2);
-    // Same idea as the cube: calm teal at 0, warm red at 1.
-    const hue = 190 - 180 * v;
-    ui.preview.style.background = `hsl(${hue}, ${45 + 30 * v}%, ${40 + 5 * v}%)`;
+    const m = Math.round(v * MAX_HEIGHT);
+    ui.value.textContent = m === 0 ? 'Street' : `${m} m`;
+    for (const b of ui.levels.children) b.classList.toggle('on', Number(b.dataset.m) === m);
   }
 
   function render() {
@@ -71,9 +78,6 @@
       const dd = document.createElement('dd'); dd.textContent = v;
       return [dt, dd];
     }));
-    ui.addresses.replaceChildren(...(state.addresses.length
-      ? state.addresses.map((a) => li(`${a}:${state.port}`))
-      : [li('No network address found. Is Wi-Fi on?')]));
 
     ui.deviceLinks.replaceChildren(...(state.addresses.length
       ? state.addresses.flatMap((a) => [
@@ -87,6 +91,7 @@
       setIntensityView(state.intensity);
     }
 
+    ui.headsetControl.checked = !!state.headsetControl;
     const paused = !!state.paused;
     ui.pause.textContent = paused ? 'Resume' : 'Pause';
     ui.pause.classList.toggle('resume', paused);
@@ -96,7 +101,7 @@
       const row = document.createElement('li');
       const time = new Date(e.atMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
       row.append(el('span', '', time), el('span', 'v', String(e.value)),
-        el('span', '', `intensity ${e.intensity.toFixed(2)}`), el('span', 'meta', e.source));
+        el('span', '', `${Math.round(e.intensity * MAX_HEIGHT)} m`), el('span', 'meta', e.source));
       return row;
     }));
 
@@ -136,6 +141,20 @@
   });
   ui.slider.addEventListener('change', () => { dragging = false; });
   ui.ping.addEventListener('click', () => send('console.pingAll'));
+  for (const [m, label] of LEVELS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.dataset.m = m;
+    b.disabled = true;
+    b.addEventListener('click', () => {
+      ui.slider.value = m / MAX_HEIGHT;
+      setIntensityView(m / MAX_HEIGHT);
+      send('intensity.set', { value: m / MAX_HEIGHT });
+    });
+    ui.levels.append(b);
+  }
+  ui.headsetControl.addEventListener('change', () => send('session.headsetControl', { enabled: ui.headsetControl.checked }));
   ui.pause.addEventListener('click', () => send(state && state.paused ? 'session.resume' : 'session.pause'));
   for (let i = 0; i <= 10; i++) {
     const b = document.createElement('button');

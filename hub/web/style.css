@@ -98,3 +98,8 @@ button.danger.resume { border-color: var(--good); color: var(--good); }
 .log li:first-child { border-top: none; }
 .log .v { font-weight: 700; width: 2.5em; }
 .paused-banner { color: var(--warn); border-color: var(--warn); }
+.levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
+.levels button { padding: 8px 0; }
+.levels button.on { background: var(--accent); color: #fff; }
+output { width: 64px; }
+.check { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 14px; }
