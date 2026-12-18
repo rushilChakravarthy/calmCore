@@ -1,0 +1,387 @@
+// The hub that runs on the Mac. Every device connects here, and the therapist
+// console (a web page) is served from here too.
+//
+//   /ws       devices (Quest, phones, test tools) speak the CalmCore protocol
+//   /console  the web console gets live state and sends commands
+//   /health   JSON status
+//   /         the console's files (index.html, app.js, style.css)
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'protocol.dart';
+
+class ConnectedDevice {
+  ConnectedDevice._(this.id, this._socket, this.connectedAt);
+
+  final String id;
+  final WebSocket _socket;
+  final DateTime connectedAt;
+
+  String name = 'Unknown device';
+  String role = Role.tool;
+  String platform = 'unknown';
+
+  /// Latest round-trip time measured by the hub, in milliseconds.
+  double? rttMs;
+
+  /// False until the device has sent `hello`.
+  bool ready = false;
+}
+
+class HubServer {
+  HubServer({
+    this.port = kHubPort,
+    this.hubName = 'CalmCore Mac',
+    this.pingEvery = const Duration(seconds: 2),
+    this.webRoot,
+    this.allowRemoteConsole = false,
+  });
+
+  /// Port to listen on. Use 0 in tests to pick a free one.
+  final int port;
+  final String hubName;
+  final Duration pingEvery;
+
+  /// Folder with the console's web files. Null serves no page.
+  final Directory? webRoot;
+
+  /// The console can change the exposure, so by default only a browser on
+  /// this Mac may open it. True lets other computers on the network in.
+  final bool allowRemoteConsole;
+
+  /// Shown on the console, e.g. {'Quest discovery': 'Broadcasting on UDP 8766'}.
+  final Map<String, String> statusLines = {};
+
+  /// The Mac's addresses, shown on the console for typing into a device.
+  List<String> addresses = const [];
+
+  static const String _from = 'hub';
+
+  HttpServer? _http;
+  Timer? _pingTimer;
+  final _clock = Stopwatch();
+  final _sockets = <String, ConnectedDevice>{};
+  final _consoles = <WebSocket>{};
+  Timer? _consoleTimer;
+  StreamSubscription<void>? _consoleSub;
+  final _pendingPings = <String, ({String deviceId, int sentUs})>{};
+  final _changes = StreamController<void>.broadcast();
+  int _deviceSeq = 0;
+  int _pingSeq = 0;
+  double _intensity = 0;
+
+  /// Fires whenever the device list, an RTT or the intensity changes.
+  Stream<void> get changes => _changes.stream;
+
+  /// Devices that have completed `hello`, oldest first.
+  List<ConnectedDevice> get devices =>
+      _sockets.values.where((d) => d.ready).toList()
+        ..sort((a, b) => a.connectedAt.compareTo(b.connectedAt));
+
+  double get intensity => _intensity;
+  bool get isRunning => _http != null;
+
+  /// The port actually bound (useful when [port] is 0).
+  int get boundPort => _http?.port ?? port;
+
+  Future<void> start() async {
+    if (_http != null) return;
+    _clock.start();
+    final http = await HttpServer.bind(InternetAddress.anyIPv4, port);
+    _http = http;
+    http.listen(_handleRequest, onError: (Object _) {});
+    _pingTimer = Timer.periodic(pingEvery, (_) => pingAll());
+    // Coalesce bursts of changes into at most ~20 console updates a second.
+    _consoleSub ??= _changes.stream.listen(
+      (_) => _consoleTimer ??= Timer(
+        const Duration(milliseconds: 50),
+        _pushConsoleState,
+      ),
+    );
+  }
+
+  /// Number of web consoles currently open.
+  int get consoleCount => _consoles.length;
+
+  Future<void> stop() async {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    for (final device in _sockets.values.toList()) {
+      await device._socket.close(WebSocketStatus.goingAway, 'hub stopping');
+    }
+    _sockets.clear();
+    for (final console in _consoles.toList()) {
+      await console.close(WebSocketStatus.goingAway, 'hub stopping');
+    }
+    _consoles.clear();
+    _consoleTimer?.cancel();
+    _consoleTimer = null;
+    _pendingPings.clear();
+    await _http?.close(force: true);
+    _http = null;
+    _notify();
+  }
+
+  Future<void> dispose() async {
+    await stop();
+    await _consoleSub?.cancel();
+    await _changes.close();
+  }
+
+  /// Sends a ping to every device. Replies update [ConnectedDevice.rttMs].
+  void pingAll() {
+    _dropStalePings();
+    for (final device in devices) {
+      final id = 'p${++_pingSeq}';
+      _pendingPings[id] = (
+        deviceId: device.id,
+        sentUs: _clock.elapsedMicroseconds,
+      );
+      _send(device, MsgType.ping, {'id': id, 'lastRttMs': device.rttMs});
+    }
+  }
+
+  /// Sets the exposure intensity (clamped to 0..1) and sends it to everyone.
+  void setIntensity(double value) {
+    _intensity = value.clamp(0.0, 1.0);
+    for (final device in devices) {
+      _send(device, MsgType.intensitySet, {'value': _intensity});
+    }
+    _notify();
+  }
+
+  Future<void> _handleRequest(HttpRequest request) async {
+    final path = request.uri.path;
+    if (path == kWsPath && WebSocketTransformer.isUpgradeRequest(request)) {
+      final socket = await WebSocketTransformer.upgrade(request);
+      socket.pingInterval = const Duration(seconds: 2);
+      _accept(socket);
+      return;
+    }
+    if (path == kConsolePath &&
+        WebSocketTransformer.isUpgradeRequest(request)) {
+      if (!_consoleAllowed(request)) {
+        request.response.statusCode = HttpStatus.forbidden;
+        await request.response.close();
+        return;
+      }
+      final socket = await WebSocketTransformer.upgrade(request);
+      _acceptConsole(socket);
+      return;
+    }
+    if (path == '/health') {
+      request.response
+        ..headers.contentType = ContentType.json
+        ..write(
+          jsonEncode({
+            'name': hubName,
+            'protocol': kProtocolVersion,
+            'devices': devices.length,
+          }),
+        );
+      await request.response.close();
+      return;
+    }
+    await _serveFile(request);
+  }
+
+  bool _consoleAllowed(HttpRequest request) {
+    if (allowRemoteConsole) return true;
+    final remote = request.connectionInfo?.remoteAddress;
+    return remote != null && remote.isLoopback;
+  }
+
+  static const _contentTypes = {
+    'html': 'text/html; charset=utf-8',
+    'js': 'text/javascript; charset=utf-8',
+    'css': 'text/css; charset=utf-8',
+    'svg': 'image/svg+xml',
+    'png': 'image/png',
+    'ico': 'image/x-icon',
+  };
+
+  Future<void> _serveFile(HttpRequest request) async {
+    final response = request.response;
+    final root = webRoot;
+    final rel = request.uri.path == '/'
+        ? 'index.html'
+        : request.uri.path.substring(1);
+    final file = root == null ? null : File('${root.path}/$rel');
+    final ok =
+        request.method == 'GET' &&
+        _consoleAllowed(request) &&
+        !rel.split('/').contains('..') &&
+        file != null &&
+        await file.exists();
+    if (!ok) {
+      response.statusCode = _consoleAllowed(request)
+          ? HttpStatus.notFound
+          : HttpStatus.forbidden;
+      if (!_consoleAllowed(request)) {
+        response.write(
+          'The CalmCore console only opens on the Mac running the hub.',
+        );
+      }
+      await response.close();
+      return;
+    }
+    final ext = rel.contains('.') ? rel.split('.').last : '';
+    response.headers
+      ..set(
+        HttpHeaders.contentTypeHeader,
+        _contentTypes[ext] ?? 'application/octet-stream',
+      )
+      ..set(HttpHeaders.cacheControlHeader, 'no-store');
+    await response.addStream(file.openRead());
+    await response.close();
+  }
+
+  void _acceptConsole(WebSocket socket) {
+    _consoles.add(socket);
+    socket.listen(
+      (raw) => _handleConsole(Message.tryDecode(raw)),
+      onDone: () => _consoles.remove(socket),
+      onError: (Object _) => _consoles.remove(socket),
+      cancelOnError: true,
+    );
+    _sendConsole(socket, consoleState());
+  }
+
+  void _handleConsole(Message? msg) {
+    if (msg == null) return;
+    switch (msg.type) {
+      case MsgType.intensitySet:
+        final value = msg.payload['value'];
+        if (value is num) setIntensity(value.toDouble());
+      case MsgType.consolePingAll:
+        pingAll();
+    }
+  }
+
+  /// Everything the console shows, as one snapshot.
+  Map<String, dynamic> consoleState() => {
+    'hubName': hubName,
+    'port': boundPort,
+    'protocol': kProtocolVersion,
+    'addresses': addresses,
+    'status': statusLines,
+    'intensity': _intensity,
+    'devices': [
+      for (final d in devices)
+        {
+          'id': d.id,
+          'name': d.name,
+          'role': d.role,
+          'platform': d.platform,
+          'rttMs': d.rttMs,
+          'connectedForS': DateTime.now().difference(d.connectedAt).inSeconds,
+        },
+    ],
+  };
+
+  void _pushConsoleState() {
+    _consoleTimer = null;
+    if (_consoles.isEmpty) return;
+    final state = consoleState();
+    for (final console in _consoles.toList()) {
+      _sendConsole(console, state);
+    }
+  }
+
+  void _sendConsole(WebSocket socket, Map<String, dynamic> state) {
+    try {
+      socket.add(Message(MsgType.consoleState, _from, payload: state).encode());
+    } on StateError {
+      _consoles.remove(socket);
+    }
+  }
+
+  /// Tells consoles that statusLines or addresses changed.
+  void statusChanged() => _notify();
+
+  void _accept(WebSocket socket) {
+    final device = ConnectedDevice._(
+      'd${++_deviceSeq}',
+      socket,
+      DateTime.now(),
+    );
+    _sockets[device.id] = device;
+    socket.listen(
+      (raw) => _handleMessage(device, Message.tryDecode(raw)),
+      onDone: () => _remove(device),
+      onError: (Object _) => _remove(device),
+      cancelOnError: true,
+    );
+  }
+
+  void _handleMessage(ConnectedDevice device, Message? msg) {
+    if (msg == null) return;
+    switch (msg.type) {
+      case MsgType.hello:
+        device
+          ..name = _string(msg.payload['name'], 'Unknown device')
+          ..role = _string(msg.payload['role'], Role.tool)
+          ..platform = _string(msg.payload['platform'], 'unknown')
+          ..ready = true;
+        _send(device, MsgType.welcome, {
+          'deviceId': device.id,
+          'hubName': hubName,
+          'protocol': kProtocolVersion,
+          'intensity': _intensity,
+        });
+        _notify();
+        pingAll();
+      case MsgType.pong:
+        final pending = _pendingPings.remove(msg.payload['id']);
+        if (pending == null || pending.deviceId != device.id) return;
+        device.rttMs = (_clock.elapsedMicroseconds - pending.sentUs) / 1000.0;
+        _notify();
+    }
+  }
+
+  void _remove(ConnectedDevice device) {
+    if (_sockets.remove(device.id) != null) {
+      _pendingPings.removeWhere((_, p) => p.deviceId == device.id);
+      _notify();
+    }
+  }
+
+  void _dropStalePings() {
+    final cutoff =
+        _clock.elapsedMicroseconds - 10 * Duration.microsecondsPerSecond;
+    _pendingPings.removeWhere((_, p) => p.sentUs < cutoff);
+  }
+
+  void _send(
+    ConnectedDevice device,
+    String type,
+    Map<String, dynamic> payload,
+  ) {
+    try {
+      device._socket.add(Message(type, _from, payload: payload).encode());
+    } on StateError {
+      _remove(device);
+    }
+  }
+
+  void _notify() {
+    if (!_changes.isClosed) _changes.add(null);
+  }
+
+  static String _string(Object? value, String fallback) =>
+      value is String && value.trim().isNotEmpty ? value.trim() : fallback;
+}
+
+/// The Mac's IPv4 addresses, for showing "connect to ..." on the console.
+Future<List<String>> localIPv4Addresses() async {
+  final interfaces = await NetworkInterface.list(
+    type: InternetAddressType.IPv4,
+    includeLoopback: false,
+  );
+  return [
+    for (final i in interfaces)
+      for (final a in i.addresses) a.address,
+  ];
+}

@@ -1,4 +1,4 @@
-// CalmCore wire protocol, version 1. C# twin of app/lib/core/protocol.dart.
+// CalmCore wire protocol, version 1. C# twin of hub/lib/src/protocol.dart.
 // Plain C# (no UnityEngine) so it also builds in quest/QuestSim for testing.
 using System;
 using Newtonsoft.Json;

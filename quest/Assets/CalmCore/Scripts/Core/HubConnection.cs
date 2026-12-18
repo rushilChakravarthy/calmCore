@@ -1,5 +1,5 @@
 // WebSocket connection from the Quest to the Mac hub, with automatic
-// reconnect. C# twin of app/lib/core/hub_client.dart. Plain C#: all network
+// reconnect. C# twin of hub/lib/src/hub_client.dart. Plain C#: all network
 // work runs on background tasks and Unity reads the thread-safe properties.
 using System;
 using System.IO;

@@ -41,7 +41,7 @@ Mac the first time, because they come from Meta's project template.
    anchor *Middle Center*. Add **Connection Status Text**.
 4. File → Build Profiles → Android → select the Quest under *Run Device* → **Build and Run**.
 
-Start the Mac app first, then put on the headset. The text should say
+Start the hub on the Mac first (`dart run bin/calmcore_hub.dart` in `hub/`), then put on the headset. The text should say
 "Connected to CalmCore Mac", and the cube should follow the Mac's slider.
 
 ## If the Quest cannot find the Mac

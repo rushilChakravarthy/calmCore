@@ -1,38 +1,11 @@
-// Bonjour (mDNS) advertising and discovery through the bonsoir plugin.
-// The Mac advertises `_calmcore._tcp`; phones browse for it.
+// Bonjour (mDNS) discovery through the bonsoir plugin. The hub on the Mac
+// advertises `_calmcore._tcp` (hub/lib/src/bonjour.dart); phones browse for it.
 
 import 'dart:async';
 
 import 'package:bonsoir/bonsoir.dart';
 
-import '../core/protocol.dart';
-
-class BonjourAdvertiser {
-  BonjourAdvertiser({required this.hubName, required this.port});
-
-  final String hubName;
-  final int port;
-  BonsoirBroadcast? _broadcast;
-
-  Future<void> start() async {
-    final broadcast = BonsoirBroadcast(
-      service: BonsoirService(
-        name: hubName,
-        type: kBonjourType,
-        port: port,
-        attributes: {'protocol': '$kProtocolVersion'},
-      ),
-    );
-    await broadcast.initialize();
-    await broadcast.start();
-    _broadcast = broadcast;
-  }
-
-  Future<void> stop() async {
-    await _broadcast?.stop();
-    _broadcast = null;
-  }
-}
+import 'package:calmcore_hub/calmcore_hub.dart';
 
 class BonjourFinder {
   BonsoirDiscovery? _discovery;

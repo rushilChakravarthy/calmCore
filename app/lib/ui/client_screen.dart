@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:calmcore_hub/calmcore_hub.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/beacon.dart';
-import '../core/hub_client.dart';
-import '../core/protocol.dart';
 import '../net/bonjour.dart';
 import 'intensity_view.dart';
 

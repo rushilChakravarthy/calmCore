@@ -12,7 +12,7 @@ Every message is one JSON object in a WebSocket **text** frame:
   subtract timestamps from two devices. The hub measures round trips with its own clock.
 - `payload`: an object; fields depend on `type`. Unknown fields must be ignored.
 
-Implementations: [`app/lib/core/protocol.dart`](../app/lib/core/protocol.dart) (Dart) and
+Implementations: [`hub/lib/src/protocol.dart`](../hub/lib/src/protocol.dart) (Dart) and
 [`quest/Assets/CalmCore/Scripts/Core/CalmCoreProtocol.cs`](../quest/Assets/CalmCore/Scripts/Core/CalmCoreProtocol.cs) (C#).
 Keep both in step when adding a type.
 
@@ -21,6 +21,7 @@ Keep both in step when adding a type.
 | What | Value |
 |---|---|
 | Hub WebSocket | `ws://<mac-ip>:8765/ws` |
+| Web console | `http://localhost:8765/` (page) and `ws://localhost:8765/console` (live state). Only from the Mac itself unless the hub runs with `--remote-console` |
 | Health check | `GET http://<mac-ip>:8765/health` → `{"name", "protocol", "devices"}` |
 | UDP beacon | hub → broadcast, port **8766**, once a second, a `hub.beacon` message |
 | Bonjour | service type `_calmcore._tcp`, port 8765, TXT `protocol=1` |
@@ -35,6 +36,16 @@ Keep both in step when adding a type.
 | `pong` | device → hub | `id` | Must echo the ping's `id` straight away. |
 | `intensity.set` | hub → device | `value` (0 to 1) | Exposure intensity. Devices clamp to 0..1. |
 | `hub.beacon` | hub → UDP broadcast | `name`, `port`, `protocol` | Discovery only, never sent over WebSocket. |
+
+## Console messages
+
+These go between the hub and the web console on `/console`, never to devices.
+
+| Type | Direction | Payload | Notes |
+|---|---|---|---|
+| `console.state` | hub → console | `hubName`, `port`, `protocol`, `addresses`, `status` (label → text), `intensity`, `devices` (list of `id`, `name`, `role`, `platform`, `rttMs`, `connectedForS`) | Sent on connect and after every change, at most about 20 times a second. |
+| `intensity.set` | console → hub | `value` (0 to 1) | The hub clamps it and sends `intensity.set` to every device. |
+| `console.pingAll` | console → hub | none | Same as the "Ping all" button. |
 
 A device that hears nothing for 6 seconds should treat the link as dead and reconnect.
 

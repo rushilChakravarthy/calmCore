@@ -1,25 +1,16 @@
-import 'dart:io';
-
 import 'package:material_ui/material_ui.dart';
 
 import 'ui/client_screen.dart';
-import 'ui/hub_screen.dart';
 
-/// The Mac runs the hub (therapist console); phones run the client.
-/// Run the Mac as a client for testing with:
-///   flutter run -d macos --dart-define=CALMCORE_ROLE=client
-const String _roleOverride = String.fromEnvironment('CALMCORE_ROLE');
-
+/// The phone app (Android and iPhone). The Mac runs the hub and its web
+/// console instead: see hub/ at the repository root.
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  final isHub = _roleOverride.isNotEmpty ? _roleOverride == 'hub' : Platform.isMacOS;
-  runApp(CalmCoreApp(isHub: isHub));
+  runApp(const CalmCoreApp());
 }
 
 class CalmCoreApp extends StatelessWidget {
-  const CalmCoreApp({super.key, required this.isHub});
-
-  final bool isHub;
+  const CalmCoreApp({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -35,7 +26,7 @@ class CalmCoreApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: isHub ? const HubScreen() : const ClientScreen(),
+      home: const ClientScreen(),
     );
   }
 }
