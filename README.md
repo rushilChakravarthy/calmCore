@@ -79,6 +79,11 @@ the play area clear.
 - **Distress rating** 0 to 10: logged with the height at that moment.
 - **Let the person in the headset change the height**: off by default.
 
+**Your own building models**: download glTF or GLB models (for example from
+Sketchfab) into `hub/web/models/` and reload the scene. They replace the
+nearest generated buildings. See [`hub/web/models/README.md`](hub/web/models/README.md)
+for sizes and credits.
+
 On a computer the scene also works without VR: drag to look, W A S D to walk,
 T to throw a ball.
 

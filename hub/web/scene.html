@@ -24,6 +24,10 @@
       position: fixed; left: 16px; bottom: 16px; max-width: 520px; margin: 0;
       color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px;
     }
+    #credits {
+      position: fixed; right: 12px; bottom: 8px; max-width: 45%; margin: 0; text-align: right;
+      color: #fff; text-shadow: 0 1px 3px #000; font-size: 11px; opacity: 0.85;
+    }
     .views { display: none; gap: 4px; }
     .views button {
       font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
@@ -36,7 +40,7 @@
     body.spectate #info { max-width: 100%; white-space: normal; }
   </style>
   <script type="importmap">
-    { "imports": { "three": "./vendor/three/three.module.js" } }
+    { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
   </script>
 </head>
 <body>
@@ -53,6 +57,7 @@
   <p id="help">Computer: drag to look, <b>W A S D</b> to walk, <b>T</b> to throw a ball.
     Headset: press <b>Enter VR</b>. Left stick walks, right stick turns, trigger picks things up.
     To pause at any time, squeeze <b>both grip buttons</b>.</p>
+  <p id="credits"></p>
   <script type="module" src="scene.js"></script>
 </body>
 </html>

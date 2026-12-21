@@ -24,7 +24,8 @@ dart run bin/calmcore_hub.dart        # opens the console in your browser
 |---|---|
 | `web/scene.html`, `web/scene.js` | The heights scene (WebXR, three.js), at `https://<mac-ip>:8443/heights` |
 | `web/device.html`, `web/device.js` | Simple test page that joins as a device, at `/device` |
-| `web/vendor/three/` | three.js 0.187 (MIT licence), served locally so the headset needs no internet |
+| `web/vendor/three/` | three.js 0.187 and its glTF loader (MIT licence), served locally so the headset needs no internet |
+| `web/models/` | Your downloaded building models (.glb / .gltf) and `credits.json`; listed at `/models/list` |
 | `web/` | The console page: `index.html`, `app.js`, `style.css`. Plain HTML and JavaScript, no build step. Edit and refresh the browser. |
 | `lib/src/hub_server.dart` | WebSocket server for devices (`/ws`) and the console (`/console`), and the page files |
 | `lib/src/protocol.dart` | Message format (see [`../protocol`](../protocol)) |

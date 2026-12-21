@@ -265,6 +265,14 @@ class HubServer {
       _acceptConsole(socket);
       return;
     }
+    if (path == '/models/list') {
+      request.response
+        ..headers.contentType = ContentType.json
+        ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
+        ..write(jsonEncode(await modelList()));
+      await request.response.close();
+      return;
+    }
     if (path == '/health') {
       request.response
         ..headers.contentType = ContentType.json
@@ -281,6 +289,43 @@ class HubServer {
     await _serveFile(request);
   }
 
+  /// The 3D models in `web/models/`: every .glb or .gltf file (a .gltf may
+  /// sit in its own folder with its textures), with its credit line from
+  /// `web/models/credits.json` (`{"file name": "Title by Author, CC BY 4.0"}`).
+  Future<List<Map<String, String>>> modelList() async {
+    final root = webRoot;
+    if (root == null) return const [];
+    final dir = Directory('${root.path}/models');
+    if (!await dir.exists()) return const [];
+    var credits = <String, dynamic>{};
+    final creditsFile = File('${dir.path}/credits.json');
+    if (await creditsFile.exists()) {
+      try {
+        final json = jsonDecode(await creditsFile.readAsString());
+        if (json is Map<String, dynamic>) credits = json;
+      } on FormatException {
+        // A broken credits file shouldn't stop the models loading.
+      }
+    }
+    final models = <Map<String, String>>[];
+    await for (final entity in dir.list(recursive: true)) {
+      if (entity is! File) continue;
+      final rel = entity.path
+          .substring(dir.path.length + 1)
+          .replaceAll(r'\', '/');
+      final lower = rel.toLowerCase();
+      if (!lower.endsWith('.glb') && !lower.endsWith('.gltf')) continue;
+      final name = rel.split('/').first;
+      models.add({
+        'url': '/models/${rel.split('/').map(Uri.encodeComponent).join('/')}',
+        'name': name,
+        'credit': '${credits[rel] ?? credits[name] ?? ''}',
+      });
+    }
+    models.sort((a, b) => a['url']!.compareTo(b['url']!));
+    return models;
+  }
+
   bool _consoleAllowed(HttpRequest request) {
     if (allowRemoteConsole) return true;
     final remote = request.connectionInfo?.remoteAddress;
@@ -294,6 +339,13 @@ class HubServer {
     'svg': 'image/svg+xml',
     'png': 'image/png',
     'ico': 'image/x-icon',
+    'json': 'application/json',
+    'glb': 'model/gltf-binary',
+    'gltf': 'model/gltf+json',
+    'bin': 'application/octet-stream',
+    'jpg': 'image/jpeg',
+    'jpeg': 'image/jpeg',
+    'webp': 'image/webp',
   };
 
   /// Pages any device on the network may open: the device page lets a
@@ -307,7 +359,8 @@ class HubServer {
         'scene.js',
         'style.css',
       }.contains(rel) ||
-      rel.startsWith('vendor/');
+      rel.startsWith('vendor/') ||
+      rel.startsWith('models/');
 
   Future<void> _serveFile(HttpRequest request) async {
     final response = request.response;
@@ -316,7 +369,7 @@ class HubServer {
       '/' => 'index.html',
       '/device' || '/device/' => 'device.html',
       '/heights' => 'scene.html',
-      final p => p.substring(1),
+      final p => Uri.decodeComponent(p.substring(1)),
     };
     final allowed = isPublicFile(rel) || _consoleAllowed(request);
     if (!allowed) {

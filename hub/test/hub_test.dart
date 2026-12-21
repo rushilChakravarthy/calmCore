@@ -161,6 +161,12 @@ void main() {
       web = await Directory.systemTemp.createTemp('calmcore_web');
       await File('${web.path}/index.html').writeAsString('<h1>console</h1>');
       await File('${web.path}/device.html').writeAsString('<h1>device</h1>');
+      await Directory('${web.path}/models/office').create(recursive: true);
+      await File('${web.path}/models/old house.glb').writeAsBytes([0]);
+      await File('${web.path}/models/office/scene.gltf').writeAsString('{}');
+      await File(
+        '${web.path}/models/credits.json',
+      ).writeAsString('{"office": "Office by someone (CC BY 4.0)"}');
       webHub = HubServer(port: 0, webRoot: web);
       await webHub.start();
     });
@@ -189,6 +195,10 @@ void main() {
         expect(code, 200);
         expect(body, contains('console'));
         expect((await get('/device')).$2, contains('device'));
+        final models = await get('/models/list');
+        expect(models.$2, contains('/models/old%20house.glb'));
+        expect(models.$2, contains('Office by someone'));
+        expect((await get('/models/old%20house.glb')).$1, 200);
         expect((await get('/missing.js')).$1, 404);
         expect((await get('/../pubspec.yaml')).$1, 404);
       } finally {

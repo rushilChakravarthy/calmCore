@@ -26,6 +26,7 @@
 //   - stick walking stops at the roof edge and at the plank's end. Real
 //     steps can't be stopped, so keep a clear play area (Guardian on).
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
 const SPECTATE = new URLSearchParams(location.search).has('spectate');
 const MAX_HEIGHT = 200; // metres at intensity 1, same as the console
@@ -38,6 +39,10 @@ const PLANK = { x0: -0.3, x1: 0.3, z0: -ROOF_HALF - 4.2, z1: -ROOF_HALF };
 const PLANK_SAG = 0.05; // metres the far end dips when you stand there
 const SPAWN = new THREE.Vector3(0, 0, -8); // 4 m from the front edge
 const POSE_EVERY = 50; // ms between view poses sent to the console
+const MODEL_LOTS = 24; // city lots given to downloaded building models
+
+// Building models dropped into hub/web/models/ (.glb or .gltf), if any.
+const MODELS = await fetch('/models/list').then((r) => r.json()).catch(() => []);
 
 // ---------------------------------------------------------------- hub link --
 
@@ -328,6 +333,7 @@ function box(w, h, d, x, y, z) {
   return new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z);
 }
 
+const modelLots = []; // { x, z } where a downloaded model stands instead
 {
   const trims = [];
   for (let gx = -14; gx <= 14; gx++) {
@@ -337,6 +343,11 @@ function box(w, h, d, x, y, z) {
       if (Math.hypot(x, z) < 45) continue; // the plaza around our tower
       if (gx === 0 && gz < 0 && gz > -6) continue; // an open square straight ahead
       if (rand() < 0.12) continue; // parks, see trees below
+      // The nearest lots, every other one, go to the downloaded models.
+      if (MODELS.length && modelLots.length < MODEL_LOTS && Math.max(Math.abs(gx), Math.abs(gz)) <= 3 && (gx + gz) % 2 === 0) {
+        modelLots.push({ x: gx * BLOCK, z: gz * BLOCK });
+        continue;
+      }
       const w = 14 + rand() * 16;
       const d = 14 + rand() * 16;
       const far = Math.min(1, Math.hypot(x, z) / 600);
@@ -367,6 +378,41 @@ function box(w, h, d, x, y, z) {
   for (const style of facades) world.add(new THREE.Mesh(mergeGeometries(style.parts), style.material));
   world.add(new THREE.Mesh(mergeGeometries(trims), std(0x8b8f92, 0.8)));
 }
+
+// Downloaded building models: each one is loaded once, then copied onto
+// its lots. Models come in all sizes and units, so each is scaled to fit a
+// lot (at most 32 m across) and to stand at least 15 m tall.
+async function loadModels() {
+  if (!MODELS.length) return;
+  const loader = new GLTFLoader();
+  const loaded = await Promise.all(MODELS.map((m) => loader.loadAsync(m.url).then((g) => g.scene).catch((e) => {
+    console.warn('Could not load model', m.url, e);
+    return null;
+  })));
+  const ok = loaded.map((scene, i) => scene && { scene, info: MODELS[i] }).filter(Boolean);
+  if (!ok.length) return;
+  const size = new THREE.Vector3();
+  modelLots.forEach((lot, i) => {
+    const { scene: source } = ok[i % ok.length];
+    const obj = source.clone(true);
+    obj.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(obj);
+    bounds.getSize(size);
+    let s = Math.min(1, 32 / Math.max(size.x, size.z, 0.001));
+    if (size.y * s < 15) s = Math.min(15 / Math.max(size.y, 0.001), 32 / Math.max(size.x, size.z, 0.001));
+    const holder = new THREE.Group();
+    obj.scale.multiplyScalar(s);
+    const center = bounds.getCenter(new THREE.Vector3()).multiplyScalar(s);
+    obj.position.set(-center.x, -bounds.min.y * s, -center.z);
+    holder.add(obj);
+    holder.position.set(lot.x, 0, lot.z);
+    holder.rotation.y = (Math.floor(rand() * 4) * Math.PI) / 2;
+    world.add(holder);
+  });
+  const credits = [...new Set(ok.map((m) => m.info.credit).filter(Boolean))];
+  document.getElementById('credits').textContent = credits.length ? `Building models: ${credits.join(' · ')}` : '';
+}
+loadModels();
 
 // Hills on the horizon, so the city doesn't end at a flat line.
 {
