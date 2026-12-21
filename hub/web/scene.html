@@ -24,6 +24,16 @@
       position: fixed; left: 16px; bottom: 16px; max-width: 520px; margin: 0;
       color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px;
     }
+    .views { display: none; gap: 4px; }
+    .views button {
+      font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      border: none; background: rgba(255, 255, 255, 0.85); color: #17262b;
+    }
+    .views button.on { background: #2e7d8c; color: #fff; }
+    body.spectate .views { display: inline-flex; }
+    body.spectate #enter, body.spectate #help { display: none; }
+    body.spectate #overlay { left: 10px; top: auto; bottom: 10px; right: 10px; }
+    body.spectate #info { max-width: 100%; white-space: normal; }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.js" } }
@@ -34,6 +44,11 @@
     <button id="enter" type="button" disabled>Checking for VR…</button>
     <span id="link" class="pill off">Connecting…</span>
     <span id="info" class="pill">Height 0 m</span>
+    <span class="views">
+      <button type="button" data-view="eyes" class="on">Their eyes</button>
+      <button type="button" data-view="behind">Behind them</button>
+      <button type="button" data-view="above">From above</button>
+    </span>
   </div>
   <p id="help">Computer: drag to look, <b>W A S D</b> to walk, <b>T</b> to throw a ball.
     Headset: press <b>Enter VR</b>. Left stick walks, right stick turns, trigger picks things up.

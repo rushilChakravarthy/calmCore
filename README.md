@@ -62,6 +62,15 @@ the play area clear.
 
 **On the console**
 
+- **Live view**: what the user sees, rebuilt on the Mac from the headset's head
+  and hand positions about 20 times a second (no video, so it stays sharp and
+  fast). Switch between *Their eyes*, *Behind them* and *From above*. A line
+  underneath says the height, how far they are from the edge or how far out
+  on the plank, where they're looking and what they're holding.
+- **How to run a session**: step-by-step instructions for before, during and
+  after a session, what to tell the user, and what to do if something goes
+  wrong.
+
 - **Height**: Street, 4, 10, 20, 40, 80, 120 or 200 m, or anything on the
   slider. The headset fades to black and back at the new height.
 - **Pause** (or the Space bar): the headset switches to a calm, neutral room at

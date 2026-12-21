@@ -13,6 +13,68 @@
   </header>
 
   <main>
+    <div class="col">
+    <section class="card live">
+      <div class="card-head">
+        <h2>Live view</h2>
+        <a class="hint" href="/heights?spectate" target="_blank" rel="noopener">Open full screen ↗</a>
+      </div>
+      <iframe id="live" src="/heights?spectate" title="What the user sees in the headset"></iframe>
+      <p class="hint">Rebuilt live on this Mac from the headset's head and hand positions, about 20 times a second. Switch between their eyes, behind them, and from above.</p>
+    </section>
+
+  <section class="card guide" id="guide">
+    <h2>How to run a session</h2>
+    <details open>
+      <summary>Before the session</summary>
+      <ol>
+        <li>Mac and Quest on the same Wi-Fi (a phone hotspot works anywhere).</li>
+        <li>On the Quest, check Guardian is on and the play area is clear: real steps can't be stopped by the scene.</li>
+        <li>In the Quest Browser, open the <code>https://…:8443/heights</code> address above. First time: <b>Advanced</b>, then <b>Proceed</b>.</li>
+        <li>Set the height to <b>Street</b> before the user puts the headset on.</li>
+        <li>Agree a stop signal: saying "stop", or squeezing both grip buttons.</li>
+        <li>Ask for a starting distress rating (0–10) and tap it under Session.</li>
+      </ol>
+    </details>
+    <details open>
+      <summary>Tell the user</summary>
+      <ul>
+        <li>Press <b>Enter VR</b> in the browser.</li>
+        <li><b>Left stick</b> walks, <b>right stick</b> turns. Real steps work too.</li>
+        <li><b>Trigger</b> near the crate picks things up. Let go while moving the hand to throw.</li>
+        <li><b>Both grip buttons</b> pause at any time. You'll see a calm room.</li>
+        <li>If you allow it below the height buttons, <b>A</b> goes up a level and <b>B</b> goes down.</li>
+      </ul>
+    </details>
+    <details open>
+      <summary>During the session</summary>
+      <ol>
+        <li>Go up one level at a time. Wait until the distress rating has dropped by about half before the next level.</li>
+        <li>Ask for a rating every 1–2 minutes and after each new height. Each one is logged with the height.</li>
+        <li>Steps to try at each height: stand still and look out; walk towards the edge; look down; step onto the plank; walk to its end; drop a ball over the edge and watch it fall.</li>
+        <li>Watch the live view: it shows how far they are from the edge and where they're looking.</li>
+        <li>If a rating is 8 or more, or they ask to stop: press <b>Pause</b> (or Space). Only you can resume.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>After the session</summary>
+      <ol>
+        <li>Bring the height back to <b>Street</b>, then pause, before they take the headset off.</li>
+        <li>Ask for a final rating.</li>
+        <li>The ratings log is on this page until the hub is stopped. Copy it if you need to keep it.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>If something goes wrong</summary>
+      <ul>
+        <li><b>Headset shows "Waiting for the therapist's console":</b> it lost the Mac for 6 seconds. Check the Wi-Fi and that the Terminal running the hub is still open.</li>
+        <li><b>Page won't load on the Quest:</b> check the address and port 8443, and allow incoming connections for <code>dart</code> on the Mac.</li>
+        <li><b>Live view says "No headset":</b> the scene isn't open on the Quest, or it's open in another browser tab.</li>
+      </ul>
+    </details>
+  </section>
+    </div>
+    <div class="col">
     <section class="card" id="hub-card">
       <h2>Hub</h2>
       <dl id="status"></dl>
@@ -52,6 +114,7 @@
       <ul id="devices" class="devices"></ul>
       <p id="empty" class="hint">Waiting for the Quest and phones to connect…</p>
     </section>
+    </div>
   </main>
 
   <script src="app.js"></script>

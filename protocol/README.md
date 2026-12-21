@@ -36,6 +36,7 @@ Keep them in step when adding a type.
 | `intensity.set` | hub → device | `value` (0 to 1) | Exposure intensity. Devices clamp to 0..1. In the heights scene, height = value × 200 m. |
 | `session.state` | hub → device | `paused`, `headsetControl` (bools), `by` | Sent when the session is paused or resumed. `welcome` also carries `paused`. While paused, scenes show a calm neutral view. |
 | `session.pause` | device → hub | `reason` | E.g. the headset's two-grip squeeze. A device can pause but never resume. |
+| `view.pose` | device → hub → console | `head`, `left`, `right` (each `[x, y, z, qx, qy, qz, qw]` in world metres, hands may be null), `roof`, `calm`, `fade`, `vr`, `objects` (`[x, y, z, held]` each) | Sent about 20 times a second by the heights scene. The hub passes it to every console unchanged and keeps none of it; the console's live view rebuilds the user's view from it. |
 | `intensity.request` | device → hub | `value` (0 to 1) | The headset asks for a height. Applied only while the console allows it (`headsetControl`) and not paused. |
 | `suds.report` | device → hub | `value` (0 to 10) | Distress rating. The hub logs it with the current intensity. |
 

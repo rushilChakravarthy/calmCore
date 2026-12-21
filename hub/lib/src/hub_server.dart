@@ -431,6 +431,16 @@ class HubServer {
     }
   }
 
+  void _relayToConsoles(String encoded) {
+    for (final console in _consoles.toList()) {
+      try {
+        console.add(encoded);
+      } on StateError {
+        _consoles.remove(console);
+      }
+    }
+  }
+
   /// Tells consoles that statusLines or addresses changed.
   void statusChanged() => _notify();
 
@@ -475,6 +485,12 @@ class HubServer {
       case MsgType.sudsReport:
         final value = msg.payload['value'];
         if (value is num) reportSuds(value, source: device.name);
+      case MsgType.viewPose:
+        // What the headset sees, ~20 times a second, for the console's live
+        // view. Passed straight through; the hub keeps none of it.
+        _relayToConsoles(
+          Message(MsgType.viewPose, device.id, payload: msg.payload).encode(),
+        );
       case MsgType.intensityRequest:
         // The headset may pick a height only while the console allows it,
         // and never while paused.

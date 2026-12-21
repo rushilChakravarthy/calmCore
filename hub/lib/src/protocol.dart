@@ -33,6 +33,7 @@ abstract final class MsgType {
   static const sessionState = 'session.state'; // hub -> device
   static const sessionPause = 'session.pause'; // console or device -> hub
   static const sessionResume = 'session.resume'; // console -> hub
+  static const viewPose = 'view.pose'; // device -> hub -> console
   static const intensityRequest = 'intensity.request'; // device -> hub
   static const headsetControl = 'session.headsetControl'; // console -> hub
   static const sudsReport = 'suds.report'; // console or device -> hub
