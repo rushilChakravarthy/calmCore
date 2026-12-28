@@ -46,6 +46,7 @@ abstract final class MsgType {
   static const audienceAnswered = 'audience.answered'; // console -> hub
   static const audienceApplaud =
       'audience.applaud'; // console -> hub -> device, console
+  static const audienceAuto = 'audience.auto'; // console -> hub
   static const questionsSuggest = 'questions.suggest'; // console -> hub
   static const questionsSuggested = 'questions.suggested'; // hub -> console
 }

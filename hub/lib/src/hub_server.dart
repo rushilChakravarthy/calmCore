@@ -63,6 +63,7 @@ class HubServer {
     this.tls,
     this.tlsPort = kHubTlsPort,
     this.questionWriter,
+    this.autoAskAfter = const Duration(seconds: 8),
   });
 
   /// Certificate for the HTTPS listener. The headset browser only allows
@@ -70,8 +71,11 @@ class HubServer {
   /// Null: no HTTPS.
   final SecurityContext? tls;
 
-  /// Writes audience questions with Claude. Null: that button is off.
+  /// Writes audience questions with an AI model. Null: that part is off.
   final QuestionWriter? questionWriter;
+
+  /// How long the room is quiet before the audience asks by itself.
+  final Duration autoAskAfter;
 
   /// Port for HTTPS and wss. Use 0 in tests.
   final int tlsPort;
@@ -144,6 +148,12 @@ class HubServer {
       https.listen(_handleRequest, onError: (Object _) {});
     }
     _pingTimer = Timer.periodic(pingEvery, (_) => pingAll());
+    if (questionWriter != null) {
+      unawaited(_checkModel());
+      _modelTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (_consoles.isNotEmpty) unawaited(_checkModel());
+      });
+    }
     // Coalesce bursts of changes into at most ~20 console updates a second.
     _consoleSub ??= _changes.stream.listen(
       (_) => _consoleTimer ??= Timer(
@@ -159,6 +169,10 @@ class HubServer {
   Future<void> stop() async {
     _pingTimer?.cancel();
     _pingTimer = null;
+    _modelTimer?.cancel();
+    _modelTimer = null;
+    _autoAsk = false;
+    _autoTimer?.cancel();
     for (final device in _sockets.values.toList()) {
       await device._socket.close(WebSocketStatus.goingAway, 'hub stopping');
     }
@@ -224,6 +238,7 @@ class HubServer {
   String _scene = SceneName.heights;
   String _mood = 'friendly';
   String _topic = '';
+  String _said = '';
   ({int id, String text})? _question;
   int _questionSeq = 0;
 
@@ -239,16 +254,22 @@ class HubServer {
     if (_scene == value || !SceneName.all.contains(value)) return;
     _scene = value;
     _headsetControl = false;
+    setAutoAsk(false);
     // The scene goes first, so the old one is calm before the level changes.
     _broadcastSession('console');
     setIntensity(0);
   }
 
-  /// Changes how the audience behaves and the topic on the room's screen.
-  void setAudience({String? mood, String? topic}) {
+  /// Changes how the audience behaves, the topic on the room's screen, and
+  /// the notes on what the speaker has [said], which only the AI model reads.
+  void setAudience({String? mood, String? topic, String? said}) {
+    final before = (_mood, _topic, _said);
     if (mood != null && kAudienceMoods.contains(mood)) _mood = mood;
     if (topic != null) _topic = _clip(topic, 120);
+    if (said != null) _said = _clip(said, 4000);
+    if (before != (_mood, _topic, _said)) _forgetWritten();
     _broadcastAudience();
+    _planAutoAsk();
   }
 
   /// Has someone in the audience ask [text]. Ignored while paused, with an
@@ -262,7 +283,10 @@ class HubServer {
       return;
     }
     _question = (id: ++_questionSeq, text: clipped);
+    _asked.add(clipped);
+    if (_asked.length > 15) _asked.removeAt(0);
     _broadcastAudience();
+    _planAutoAsk();
   }
 
   /// The user has answered: the person who asked sits down again.
@@ -270,6 +294,95 @@ class HubServer {
     if (_question == null) return;
     _question = null;
     _broadcastAudience();
+    _planAutoAsk();
+  }
+
+  ModelState? _modelState; // null until the first check
+  Timer? _modelTimer;
+  bool _autoAsk = false;
+  String _autoProblem = '';
+  Timer? _autoTimer;
+  bool _autoWriting = false;
+  final _asked = <String>[]; // recent questions, so none comes twice
+  final _written = <String>[]; // by the model, waiting to be asked
+  int _writtenFor = 0; // goes up when what they were written for changes
+
+  /// True while the audience asks questions by itself.
+  bool get autoAsk => _autoAsk;
+
+  /// Lets the audience ask its own questions, written by the AI model: one at
+  /// a time, [autoAskAfter] after the room is free. Off after every scene
+  /// change, and it waits while paused or with an empty room.
+  void setAutoAsk(bool value) {
+    if (value && (questionWriter == null || _scene != SceneName.speaking)) {
+      return;
+    }
+    _autoAsk = value;
+    _autoProblem = '';
+    _forgetWritten();
+    _planAutoAsk();
+    _notify();
+  }
+
+  void _forgetWritten() {
+    _written.clear();
+    _writtenFor++;
+  }
+
+  bool get _canAutoAsk =>
+      _autoAsk &&
+      !_paused &&
+      _intensity > 0 &&
+      _question == null &&
+      _topic.isNotEmpty;
+
+  /// Restarts the wait for the next question, or drops it if none may come.
+  void _planAutoAsk() {
+    _autoTimer?.cancel();
+    if (_canAutoAsk) {
+      _autoTimer = Timer(autoAskAfter, () => unawaited(_autoAskNext()));
+    }
+  }
+
+  Future<void> _autoAskNext() async {
+    if (_autoWriting) return; // that call plans the next one when it ends
+    if (_written.isEmpty) {
+      final writtenFor = _writtenFor;
+      _autoWriting = true;
+      _notify();
+      try {
+        final questions = await questionWriter!.write(
+          topic: _topic,
+          said: _said,
+          mood: _mood,
+          asked: List.of(_asked),
+        );
+        if (writtenFor == _writtenFor) {
+          _written.addAll(questions.where((q) => !_asked.contains(q)));
+        }
+      } on QuestionWriterException catch (e) {
+        if (writtenFor == _writtenFor) {
+          _autoAsk = false;
+          _autoProblem = e.message;
+        }
+      } finally {
+        _autoWriting = false;
+        _notify();
+      }
+    }
+    // Much can have changed while the model was writing.
+    if (_canAutoAsk && _written.isNotEmpty) {
+      askQuestion(_written.removeAt(0));
+    } else {
+      _planAutoAsk();
+    }
+  }
+
+  Future<void> _checkModel() async {
+    final now = await questionWriter!.check();
+    if (now == _modelState || !isRunning) return;
+    _modelState = now;
+    _notify();
   }
 
   Map<String, dynamic> _audience() => {
@@ -306,6 +419,7 @@ class HubServer {
           topic: _clip(_string(msg.payload['topic'], ''), 300),
           said: _clip(_string(msg.payload['said'], ''), 4000),
           mood: _mood,
+          asked: List.of(_asked),
         ),
       };
     } on QuestionWriterException catch (e) {
@@ -339,6 +453,7 @@ class HubServer {
     if (_paused == value) return;
     _paused = value;
     _broadcastSession(by);
+    _planAutoAsk();
   }
 
   /// Records a distress rating (clamped to 0..10, whole numbers).
@@ -364,6 +479,7 @@ class HubServer {
       _send(device, MsgType.intensitySet, {'value': _intensity});
     }
     if (_intensity == 0) questionAnswered(); // nobody left to ask it
+    _planAutoAsk();
     _notify();
   }
 
@@ -562,10 +678,14 @@ class HubServer {
       case MsgType.audienceSet:
         final mood = msg.payload['mood'];
         final topic = msg.payload['topic'];
+        final said = msg.payload['said'];
         setAudience(
           mood: mood is String ? mood : null,
           topic: topic is String ? topic : null,
+          said: said is String ? said : null,
         );
+      case MsgType.audienceAuto:
+        setAutoAsk(msg.payload['enabled'] == true);
       case MsgType.audienceAsk:
         askQuestion(_string(msg.payload['text'], ''));
       case MsgType.audienceAnswered:
@@ -590,7 +710,14 @@ class HubServer {
     'headsetControl': _headsetControl,
     'scene': _scene,
     'audience': _audience(),
-    'aiQuestions': questionWriter != null,
+    'ai': {
+      'model': questionWriter?.model,
+      'state': _modelState?.name,
+      'said': _said,
+      'auto': _autoAsk,
+      'writing': _autoWriting,
+      'problem': _autoProblem,
+    },
     'suds': [
       for (final e in _suds.reversed.take(50))
         {

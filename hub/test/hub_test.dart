@@ -405,46 +405,66 @@ void main() {
     });
   });
 
-  group('question writer', () {
-    late HttpServer claude;
+  group('AI audience', () {
+    late HttpServer ollama;
     late Map<String, dynamic> asked;
-    late HttpHeaders headers;
+    var calls = 0;
     var status = 200;
+    var models = <String>[];
     Object answer = const {};
 
     setUp(() async {
+      calls = 0;
       status = 200;
-      claude = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      claude.listen((request) async {
-        headers = request.headers;
-        asked = jsonDecode(await utf8.decodeStream(request));
-        request.response.statusCode = status;
-        request.response.headers.contentType = ContentType.json;
-        request.response.write(jsonEncode(answer));
-        await request.response.close();
+      models = ['gemma4:e4b'];
+      ollama = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      ollama.listen((request) async {
+        final response = request.response;
+        response.headers.contentType = ContentType.json;
+        if (request.uri.path == '/api/tags') {
+          response.write(
+            jsonEncode({
+              'models': [
+                for (final m in models) {'name': m},
+              ],
+            }),
+          );
+        } else {
+          calls++;
+          asked = jsonDecode(await utf8.decodeStream(request));
+          response.statusCode = status;
+          response.write(jsonEncode(answer));
+        }
+        await response.close();
       });
     });
-    tearDown(() => claude.close(force: true));
+    tearDown(() => ollama.close(force: true));
 
-    QuestionWriter writer() => QuestionWriter(
-      apiKey: 'test-key',
-      endpoint: Uri.parse('http://127.0.0.1:${claude.port}/v1/messages'),
-    );
+    QuestionWriter writer() =>
+        QuestionWriter(server: Uri.parse('http://127.0.0.1:${ollama.port}'));
 
-    Map<String, dynamic> message(String text, {String stop = 'end_turn'}) => {
-      'stop_reason': stop,
-      'content': [
-        {'type': 'thinking', 'thinking': ''},
-        {'type': 'text', 'text': text},
-      ],
+    Map<String, dynamic> message(String text) => {
+      'message': {'role': 'assistant', 'content': text},
+      'done': true,
+      'done_reason': 'stop',
     };
+
+    Future<HubServer> startHub() async {
+      final hub = HubServer(
+        port: 0,
+        questionWriter: writer(),
+        autoAskAfter: const Duration(milliseconds: 40),
+      );
+      await hub.start();
+      addTearDown(hub.dispose);
+      return hub;
+    }
 
     test('the console gets questions about the topic', () async {
       answer = message('{"questions": ["Why trees?", " ", "Who pays? ₹"]}');
-      final aiHub = HubServer(port: 0, questionWriter: writer());
-      await aiHub.start();
+      final hub = await startHub();
       final ws = await WebSocket.connect(
-        'ws://127.0.0.1:${aiHub.boundPort}$kConsolePath',
+        'ws://127.0.0.1:${hub.boundPort}$kConsolePath',
       );
       final seen = <Message>[];
       ws.listen((m) => seen.add(Message.tryDecode(m)!));
@@ -460,17 +480,87 @@ void main() {
       );
       final reply = seen.lastWhere((m) => m.type == MsgType.questionsSuggested);
       expect(reply.payload['questions'], ['Why trees?', 'Who pays? ₹']);
-      expect(headers.value('x-api-key'), 'test-key');
+      expect(asked['model'], 'gemma4:e4b');
       final prompt = jsonEncode(asked['messages']);
       expect(prompt, contains('More trees'));
       expect(prompt, contains('Shade cools paths'));
+      expect((hub.consoleState()['ai'] as Map)['state'], 'ready');
       await ws.close();
-      await aiHub.dispose();
+    });
+
+    test('the audience asks by itself, one question at a time', () async {
+      answer = message('{"questions": ["One?", "Two?"]}');
+      final hub = await startHub();
+      const wait = Duration(milliseconds: 150);
+
+      hub.setAutoAsk(true);
+      expect(hub.autoAsk, isFalse, reason: 'only in the speaking scene');
+      hub
+        ..setScene(SceneName.speaking)
+        ..setAudience(topic: 'Trees')
+        ..setAutoAsk(true);
+      await Future<void>.delayed(wait);
+      expect(hub.question, isNull, reason: 'the room is empty');
+
+      hub.setIntensity(0.5);
+      await waitFor(() => hub.question == 'One?');
+      await Future<void>.delayed(wait);
+      expect(hub.question, 'One?', reason: 'waits for the answer');
+
+      hub
+        ..setPaused(true)
+        ..questionAnswered();
+      await Future<void>.delayed(wait);
+      expect(hub.question, isNull, reason: 'paused');
+      hub.setPaused(false);
+      await waitFor(() => hub.question == 'Two?');
+      expect(calls, 1);
+
+      answer = message('{"questions": ["Two?", "Three?"]}');
+      hub.questionAnswered();
+      await waitFor(() => hub.question == 'Three?');
+      expect(jsonEncode(asked['messages']), contains('Two?'));
+
+      hub.setScene(SceneName.heights);
+      expect(hub.autoAsk, isFalse);
+    });
+
+    test('questions written before a change are dropped', () async {
+      answer = message('{"questions": ["Old one?", "Old two?"]}');
+      final hub = await startHub();
+      hub
+        ..setScene(SceneName.speaking)
+        ..setAudience(topic: 'Trees')
+        ..setIntensity(0.5)
+        ..setAutoAsk(true);
+      await waitFor(() => hub.question == 'Old one?');
+      answer = message('{"questions": ["New?"]}');
+      hub
+        ..setAudience(topic: 'Rivers')
+        ..questionAnswered();
+      await waitFor(() => hub.question == 'New?');
+    });
+
+    test('it stops asking and says why when the model fails', () async {
+      status = 500;
+      final hub = await startHub();
+      hub
+        ..setScene(SceneName.speaking)
+        ..setAudience(topic: 'Trees')
+        ..setIntensity(0.5)
+        ..setAutoAsk(true);
+      await waitFor(() => !hub.autoAsk);
+      expect(
+        (hub.consoleState()['ai'] as Map)['problem'],
+        contains('error (500)'),
+      );
+      expect(hub.question, isNull);
     });
 
     test('failures become a sentence for the therapist', () async {
+      final model = writer();
       Future<void> fails(String words) => expectLater(
-        writer().write(topic: 'x'),
+        model.write(topic: 'x'),
         throwsA(
           isA<QuestionWriterException>().having(
             (e) => e.message,
@@ -479,24 +569,21 @@ void main() {
           ),
         ),
       );
-      answer = const {'type': 'error'};
-      status = 401;
-      await fails('API key');
-      status = 529;
-      await fails('busy');
+      expect(await model.check(), ModelState.ready);
+      models = ['gemma4:e2b'];
+      expect(await model.check(), ModelState.notDownloaded);
+      status = 404;
+      await fails('ollama pull gemma4:e4b');
       status = 500;
       await fails('error (500)');
       status = 200;
-      answer = message('', stop: 'refusal');
+      answer = message('{"questions": []}');
       await fails('no questions');
-      answer = message('not json');
+      answer = message('{"questions": ["cut off');
       await fails("couldn't be read");
-      final gone = writer();
-      await claude.close(force: true);
-      await expectLater(
-        gone.write(topic: 'x'),
-        throwsA(isA<QuestionWriterException>()),
-      );
+      await ollama.close(force: true);
+      await fails('Is the Ollama app open?');
+      expect(await model.check(), ModelState.notRunning);
     });
   });
 }

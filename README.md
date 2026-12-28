@@ -119,17 +119,26 @@ A / B bring more / fewer people, only if the console allows it.
 - Pause, distress ratings and the live view work as in the heights scene.
   Ratings are logged with the audience size and behaviour.
 
-**Questions written by Claude (optional).** Start the hub with an API key from
-the [Claude Console](https://platform.claude.com), and the console can write
-five questions about the topic, to match how the audience behaves:
+**AI audience (free, optional).** A free AI model, Google's Gemma 4, thinks up
+what the audience asks about the topic, to match how they behave. It runs on
+the Mac through [Ollama](https://ollama.com): no account, no key, no internet
+needed after the download, and nothing about the session leaves the Mac. Set it
+up once:
 
-```sh
-ANTHROPIC_API_KEY=your-key dart run bin/calmcore_hub.dart
-```
+1. Install Ollama from <https://ollama.com/download> and open it.
+2. In Terminal, run `ollama pull gemma4:e4b`. The download is several GB.
+3. The console shows **Ready** next to *AI audience*. Nothing to restart.
 
-Only the topic and the notes you type are sent to Claude, so keep names out of
-them. You read the questions first and choose which to ask. Each click on
-*Write questions* is billed to your key. Never commit the key.
+Then type the topic, and what the user has said so far if you like, and either
+
+- press **Write questions**, read the five it writes and pick one, or
+- tick **Let the audience ask by itself**. Someone asks a question about 8
+  seconds after the room is free; press **Answered** and the next one follows.
+  You don't see these questions beforehand. It waits while the session is
+  paused, and goes off when you untick it or switch scene.
+
+If the Mac is short of memory or slow, use the smaller model:
+`ollama pull gemma4:e2b`, then start the hub with `--model gemma4:e2b`.
 
 The scene doesn't listen to the user: nothing they say is recorded or sent.
 

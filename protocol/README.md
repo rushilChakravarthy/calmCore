@@ -48,18 +48,19 @@ These go between the hub and the web console on `/console`, never to devices.
 
 | Type | Direction | Payload | Notes |
 |---|---|---|---|
-| `console.state` | hub → console | `hubName`, `port`, `protocol`, `addresses`, `status` (label → text), `intensity`, `paused`, `headsetControl`, `suds` (newest first: `atMs`, `value`, `intensity`, `source`, `scene`, `mood`), `scene`, `audience` (as in `audience.state`), `aiQuestions` (can Claude write questions), `tlsPort`, `devices` (list of `id`, `name`, `role`, `platform`, `rttMs`, `connectedForS`) | Sent on connect and after every change, at most about 20 times a second. |
+| `console.state` | hub → console | `hubName`, `port`, `protocol`, `addresses`, `status` (label → text), `intensity`, `paused`, `headsetControl`, `suds` (newest first: `atMs`, `value`, `intensity`, `source`, `scene`, `mood`), `scene`, `audience` (as in `audience.state`), `ai` (`model`, `state`: `ready` \| `notRunning` \| `notDownloaded` \| null, `said`, `auto`, `writing`, `problem`), `tlsPort`, `devices` (list of `id`, `name`, `role`, `platform`, `rttMs`, `connectedForS`) | Sent on connect and after every change, at most about 20 times a second. |
 | `intensity.set` | console → hub | `value` (0 to 1) | The hub clamps it and sends `intensity.set` to every device. |
 | `console.pingAll` | console → hub | none | Same as the "Ping all" button. |
 | `session.pause`, `session.resume` | console → hub | none | Pause or resume for every device. |
 | `session.headsetControl` | console → hub | `enabled` | Let the headset change the level with `intensity.request`. Off by default. |
 | `suds.report` | console → hub | `value` (0 to 10) | Logged with the intensity and scene at that moment. |
 | `scene.set` | console → hub | `scene` | Switches scene. Intensity goes to 0 and headset control off. |
-| `audience.set` | console → hub | `mood` and/or `topic` | |
+| `audience.set` | console → hub | `mood`, `topic` and/or `said` | `said` is what the speaker has said so far. Only the AI model reads it; devices never get it. |
 | `audience.ask` | console → hub | `text` | Ignored while paused, with an empty room, or in another scene. |
 | `audience.answered` | console → hub | none | Ends the current question. |
 | `audience.applaud` | console → hub | none | |
-| `questions.suggest` | console → hub | `topic`, `said` | Asks Claude for questions, if the hub has an API key. |
+| `audience.auto` | console → hub | `enabled` | The audience asks questions written by the AI model by itself, one at a time. Goes off on a scene change or if the model fails. |
+| `questions.suggest` | console → hub | `topic`, `said` | Asks the AI model for questions, without asking them. |
 | `questions.suggested` | hub → console | `questions` (list) or `error` | Only to the console that asked. |
 
 A device that hears nothing for 6 seconds should treat the link as dead and reconnect.

@@ -178,6 +178,15 @@
       <input id="topic" type="text" maxlength="120" placeholder="For example: why our campus needs more trees">
       <p class="hint">Shown on the screen behind the speaker.</p>
 
+      <h3>AI audience <span id="ai-state" class="pill">Checking…</span></h3>
+      <label for="said" class="hint">What the speaker has said so far (optional, helps the questions fit)</label>
+      <textarea id="said" rows="3" maxlength="4000"></textarea>
+      <div class="ai-actions">
+        <button id="suggest" type="button" disabled>Write questions</button>
+        <label class="check"><input id="auto-ask" type="checkbox" disabled> Let the audience ask by itself</label>
+      </div>
+      <p id="ai-hint" class="hint"></p>
+
       <h3><label for="question">Question from the audience</label></h3>
       <div id="asking" class="asking" hidden>
         <span id="asking-text"></span>
@@ -190,13 +199,6 @@
       <p id="ask-hint" class="hint">Someone raises a hand, stands up and asks it.</p>
       <ul id="suggestions" class="suggestions"></ul>
 
-      <details id="ai">
-        <summary>Let Claude write questions about the talk</summary>
-        <label for="said" class="hint">What the speaker has said so far (optional)</label>
-        <textarea id="said" rows="3" maxlength="4000"></textarea>
-        <button id="suggest" type="button" disabled>Write questions</button>
-        <p id="ai-hint" class="hint"></p>
-      </details>
       <label class="check"><input id="read-aloud" type="checkbox"> Read questions aloud on this Mac</label>
     </section>
 

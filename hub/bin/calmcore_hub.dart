@@ -7,9 +7,11 @@
 //   --name "CalmCore"    name shown to devices
 //   --remote-console     let other computers on the network open the console
 //   --no-open            do not open the browser on start
+//   --model gemma4:e2b   another Ollama model for the audience's questions
 //
-// Set ANTHROPIC_API_KEY to let Claude write audience questions for the public
-// speaking scene. Without it, questions are typed or picked from a list.
+// The public speaking audience's questions are written by a free AI model on
+// this Mac, if Ollama is running (see the README). Without it, questions are
+// typed or picked from a list.
 //
 // The VR scenes are served over HTTPS on port 8443, because the headset
 // browser only allows VR on https pages. The certificate is self-signed.
@@ -31,14 +33,21 @@ Future<void> main(List<String> args) async {
   }
 
   final tls = await _certificate();
-  final apiKey = (Platform.environment['ANTHROPIC_API_KEY'] ?? '').trim();
+  final model = text('--model', QuestionWriter.defaultModel);
+  if (QuestionWriter.isCloudModel(model)) {
+    stderr.writeln(
+      '$model runs on a server, not on this Mac, so notes about the session '
+      'would leave it. Pick another model.',
+    );
+    exit(1);
+  }
   final hub = HubServer(
     tls: tls.context,
     port: option('--port', kHubPort),
     hubName: text('--name', 'CalmCore Mac'),
     webRoot: await _webRoot(),
     allowRemoteConsole: args.contains('--remote-console'),
-    questionWriter: apiKey.isEmpty ? null : QuestionWriter(apiKey: apiKey),
+    questionWriter: QuestionWriter(model: model),
   );
   try {
     await hub.start();
@@ -53,10 +62,6 @@ Future<void> main(List<String> args) async {
   hub.statusLines['Headset (HTTPS)'] = hub.boundTlsPort != null
       ? 'Port ${hub.boundTlsPort}'
       : 'Off: ${tls.problem}';
-
-  hub.statusLines['Questions by Claude'] = apiKey.isEmpty
-      ? 'Off (no ANTHROPIC_API_KEY)'
-      : 'On';
 
   Future<void> refreshAddresses() async {
     try {

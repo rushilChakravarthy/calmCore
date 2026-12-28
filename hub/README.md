@@ -32,7 +32,7 @@ dart run bin/calmcore_hub.dart        # opens the console in your browser
 | `web/` | The console page: `index.html`, `app.js`, `style.css`. Plain HTML and JavaScript, no build step. Edit and refresh the browser. |
 | `lib/src/hub_server.dart` | WebSocket server for devices (`/ws`) and the console (`/console`), and the page files |
 | `lib/src/protocol.dart` | Message format (see [`../protocol`](../protocol)) |
-| `lib/src/question_writer.dart` | Audience questions written by Claude. Off unless `ANTHROPIC_API_KEY` is set when the hub starts |
+| `lib/src/question_writer.dart` | Audience questions written by a free AI model on this Mac, through [Ollama](https://ollama.com) |
 | `lib/src/hub_client.dart` | A device connection in Dart, for `bin/fake_client.dart` and the tests |
 | `bin/fake_client.dart` | A pretend device: `dart run bin/fake_client.dart 127.0.0.1` |
 

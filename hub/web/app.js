@@ -18,7 +18,7 @@
     scenes: $('scenes'), liveLink: $('live-link'), levelTitle: $('level-title'), headsetControlText: $('headset-control-text'),
     moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'), askingText: $('asking-text'),
     answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
-    suggestions: $('suggestions'), said: $('said'), suggest: $('suggest'), aiHint: $('ai-hint'), readAloud: $('read-aloud'),
+    suggestions: $('suggestions'), said: $('said'), suggest: $('suggest'), autoAsk: $('auto-ask'), aiState: $('ai-state'), aiHint: $('ai-hint'), readAloud: $('read-aloud'),
   });
   // What intensity 0..1 means in each scene. `max` is the same as in the
   // scene's own file.
@@ -55,8 +55,9 @@
   let receivedAt = 0;
   let shownScene = null; // the scene the page is laid out for
   let shownQuestion; // id of the last question seen, to read each one once
-  let suggested = null; // questions Claude wrote, or null for the ready ones
+  let suggested = null; // questions the AI model wrote, or null for the ready ones
   let writing = false;
+  let aiNote = ''; // what came of the last "Write questions"
   let spokenTimer = 0;
 
   const isOpen = () => socket && socket.readyState === WebSocket.OPEN;
@@ -81,7 +82,7 @@
       } else if (msg.type === 'questions.suggested') {
         writing = false;
         suggested = msg.payload.questions || suggested;
-        ui.aiHint.textContent = msg.payload.error || 'Read them first, then pick one above to ask it.';
+        aiNote = msg.payload.error || 'Read them first, then pick one below to ask it.';
         render();
       }
     };
@@ -167,13 +168,7 @@
       }));
     }
 
-    ui.suggest.disabled = !isOpen() || !state.aiQuestions || writing || !ui.topic.value.trim();
-    ui.suggest.textContent = writing ? 'Writing…' : 'Write questions';
-    if (!state.aiQuestions) {
-      ui.aiHint.textContent = 'Off. To turn it on, start the hub with an ANTHROPIC_API_KEY (see the README).';
-    } else if (!ui.aiHint.textContent) {
-      ui.aiHint.textContent = 'Sends the topic and the notes above to Claude, nothing else. Needs a topic.';
-    }
+    renderAi(people);
 
     // Read each new question once, as the person in the scene stands up.
     const id = question ? question.id : null;
@@ -190,6 +185,30 @@
       clearTimeout(spokenTimer);
       window.speechSynthesis?.cancel();
     }
+  }
+
+  function renderAi(people) {
+    const { ai, audience, paused } = state;
+    const ready = isOpen() && ai.state === 'ready';
+    const hasTopic = !!ui.topic.value.trim();
+    ui.aiState.textContent = { ready: 'Ready', notRunning: 'Ollama not open', notDownloaded: 'Model not downloaded' }[ai.state] || 'Checking…';
+    ui.aiState.className = `pill ${ready ? 'on' : 'off'}`;
+    if (document.activeElement !== ui.said) ui.said.value = ai.said;
+    ui.suggest.disabled = !ready || !hasTopic || writing;
+    ui.suggest.textContent = writing ? 'Writing…' : 'Write questions';
+    ui.autoAsk.checked = ai.auto;
+    ui.autoAsk.disabled = !isOpen() || (!ai.auto && (!ready || !hasTopic));
+
+    ui.aiHint.textContent = ai.problem ? `The audience stopped asking. ${ai.problem}`
+      : ai.state === 'notRunning' ? 'Open the Ollama app on this Mac, or install it from ollama.com. Ready-made questions still work.'
+      : ai.state === 'notDownloaded' ? `Run this once in Terminal: ollama pull ${ai.model}`
+      : !hasTopic ? 'Type the topic of the talk first.'
+      : ai.auto ? (paused ? 'Waiting: the session is paused.'
+        : people === 0 ? 'Waiting: the room is empty.'
+        : audience.question ? 'Press Answered when the speaker has replied. The next question comes about 8 seconds later.'
+        : ai.writing ? 'Thinking of questions…' : 'Someone will ask a question soon.')
+      : writing ? 'Writing questions. The first time takes longer, while the model loads.'
+      : aiNote || `${ai.model} runs on this Mac: free, offline, and nothing you type here leaves it. When the audience asks by itself, you don't see a question before it is asked.`;
   }
 
   function ask(text) {
@@ -290,9 +309,14 @@
   ui.answered.addEventListener('click', () => send('audience.answered'));
   ui.suggest.addEventListener('click', () => {
     writing = true;
-    ui.aiHint.textContent = 'Claude is writing questions…';
     send('questions.suggest', { topic: ui.topic.value, said: ui.said.value });
     render();
+  });
+  ui.said.addEventListener('change', () => send('audience.set', { said: ui.said.value }));
+  ui.autoAsk.addEventListener('change', () => {
+    // The topic goes along in case it was typed and not sent yet.
+    if (ui.autoAsk.checked) send('audience.set', { topic: ui.topic.value, said: ui.said.value });
+    send('audience.auto', { enabled: ui.autoAsk.checked });
   });
   ui.headsetControl.addEventListener('change', () => send('session.headsetControl', { enabled: ui.headsetControl.checked }));
   ui.pause.addEventListener('click', () => send(state && state.paused ? 'session.resume' : 'session.pause'));

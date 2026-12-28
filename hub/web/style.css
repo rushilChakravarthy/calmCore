@@ -123,6 +123,7 @@ input[type=text], textarea {
   border: 1px solid var(--line); background: var(--bg);
 }
 textarea { display: block; margin: 6px 0 8px; resize: vertical; }
+.ai-actions { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
 .ask { display: flex; gap: 8px; }
 .asking {
   display: flex; gap: 12px; align-items: center; justify-content: space-between;

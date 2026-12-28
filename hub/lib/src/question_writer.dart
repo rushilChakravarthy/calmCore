@@ -1,9 +1,7 @@
-// Writes audience questions for the public speaking scene with Claude.
+// Writes the audience's questions with a free AI model on this Mac.
 //
-// Off unless the hub starts with ANTHROPIC_API_KEY set. Only the talk's topic
-// and what the therapist typed about it are sent, never names, ratings or
-// anything from the headset. The therapist sees every question before the
-// audience asks it.
+// The model (Google's Gemma 4 by default) runs in Ollama, https://ollama.com.
+// It costs nothing, works offline, and the topic and notes never leave the Mac.
 
 import 'dart:async';
 import 'dart:convert';
@@ -19,17 +17,33 @@ class QuestionWriterException implements Exception {
   String toString() => message;
 }
 
+/// Whether the model can be used right now.
+enum ModelState {
+  ready,
+
+  /// Ollama doesn't answer: not installed, or not open.
+  notRunning,
+
+  /// Ollama runs, but the model hasn't been downloaded.
+  notDownloaded,
+}
+
 class QuestionWriter {
-  QuestionWriter({required this.apiKey, Uri? endpoint})
-    : endpoint = endpoint ?? Uri.parse('https://api.anthropic.com/v1/messages');
+  QuestionWriter({String model = defaultModel, Uri? server})
+    : model = model.contains(':') ? model : '$model:latest',
+      server = server ?? Uri.parse('http://127.0.0.1:11434');
 
-  final String apiKey;
-
-  /// Changed only by tests.
-  final Uri endpoint;
-
-  static const model = 'claude-opus-5-6';
+  static const defaultModel = 'gemma4:e4b';
   static const count = 5;
+
+  /// Ollama's name for the model, e.g. `gemma4:e4b`.
+  final String model;
+
+  /// Where Ollama listens. Changed only by tests.
+  final Uri server;
+
+  /// Ollama runs models with these names on its own servers, not on this Mac.
+  static bool isCloudModel(String model) => model.endsWith('cloud');
 
   static const _system =
       'You write questions that audience members ask after a talk. The talk is '
@@ -52,116 +66,106 @@ class QuestionWriter {
         'argument or ask for evidence, while staying civil.',
   };
 
+  Future<ModelState> check() async {
+    try {
+      final reply = await _call(
+        'GET',
+        '/api/tags',
+      ).timeout(const Duration(seconds: 3));
+      final json = jsonDecode(reply.body);
+      final models = json is Map ? json['models'] : null;
+      final found =
+          models is List && models.any((m) => m is Map && m['name'] == model);
+      return found ? ModelState.ready : ModelState.notDownloaded;
+    } on Exception {
+      return ModelState.notRunning;
+    }
+  }
+
+  /// Questions about [topic] to fit [mood], avoiding those [asked] before.
   Future<List<String>> write({
     required String topic,
     String said = '',
     String mood = 'neutral',
+    List<String> asked = const [],
   }) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
     try {
-      return await _request(
-        client,
+      // The first call after a break also loads the model into memory.
+      return await _write(
         topic,
         said,
         mood,
-      ).timeout(const Duration(seconds: 60));
+        asked,
+      ).timeout(const Duration(seconds: 120));
     } on TimeoutException {
-      throw const QuestionWriterException('Claude took too long. Try again.');
+      throw const QuestionWriterException(
+        'The AI model took too long. Try again.',
+      );
     } on IOException {
       throw const QuestionWriterException(
-        "Couldn't reach Claude. Is this Mac online?",
+        "Couldn't reach the AI model. Is the Ollama app open?",
       );
     } on FormatException {
       throw const QuestionWriterException(
-        "Claude's answer couldn't be read. Try again.",
+        "The AI model's answer couldn't be read. Try again.",
       );
-    } finally {
-      client.close(force: true);
     }
   }
 
-  Future<List<String>> _request(
-    HttpClient client,
+  Future<List<String>> _write(
     String topic,
     String said,
     String mood,
+    List<String> asked,
   ) async {
-    final request = await client.postUrl(endpoint);
-    request.headers
-      ..contentType = ContentType.json
-      ..set('x-api-key', apiKey)
-      ..set('anthropic-version', '2026-10-21')
-      ..set('anthropic-beta', 'server-side-fallback-2026-07-01');
-    request.add(
-      utf8.encode(
-        jsonEncode({
-          'model': model,
-          'max_tokens': 16000,
-          // If the model declines, the API retries on another one.
-          'fallbacks': 'default',
-          'system': _system,
-          'output_config': {
-            'effort': 'low', // short and simple; the therapist is waiting
-            'format': {
-              'type': 'json_schema',
-              'schema': {
-                'type': 'object',
-                'properties': {
-                  'questions': {
-                    'type': 'array',
-                    'items': {'type': 'string'},
-                  },
-                },
-                'required': ['questions'],
-                'additionalProperties': false,
-              },
-            },
+    final reply = await _call('POST', '/api/chat', {
+      'model': model,
+      'stream': false,
+      'think': false, // short and simple; the room is waiting
+      'keep_alive': '30m', // stay loaded for the session
+      'options': {'num_ctx': 8192, 'num_predict': 1000},
+      'format': {
+        'type': 'object',
+        'properties': {
+          'questions': {
+            'type': 'array',
+            'items': {'type': 'string'},
+            'minItems': count,
+            'maxItems': count,
           },
-          'messages': [
-            {
-              'role': 'user',
-              'content': [
-                'Topic of the talk: $topic',
-                if (said.isNotEmpty) 'What the speaker has said so far: $said',
-                _tones[mood] ?? _tones['neutral']!,
-                'Write $count different questions.',
-              ].join('\n\n'),
-            },
-          ],
-        }),
-      ),
-    );
-    final response = await request.close();
-    final body = await utf8.decodeStream(response);
-    switch (response.statusCode) {
-      case HttpStatus.ok:
-        break;
-      case HttpStatus.unauthorized || HttpStatus.forbidden:
-        throw const QuestionWriterException(
-          'Claude refused the API key. Check ANTHROPIC_API_KEY.',
-        );
-      case HttpStatus.tooManyRequests || 529:
-        throw const QuestionWriterException(
-          'Claude is busy. Try again in a minute.',
-        );
-      default:
-        throw QuestionWriterException(
-          'Claude returned an error (${response.statusCode}).',
-        );
-    }
-
-    final json = jsonDecode(body);
-    if (json is! Map || json['stop_reason'] != 'end_turn') {
-      throw const QuestionWriterException(
-        'Claude wrote no questions for this topic. Try rewording it.',
+        },
+        'required': ['questions'],
+      },
+      'messages': [
+        {'role': 'system', 'content': _system},
+        {
+          'role': 'user',
+          'content': [
+            'Topic of the talk: $topic',
+            if (said.isNotEmpty) 'What the speaker has said so far: $said',
+            if (asked.isNotEmpty)
+              'Already asked, do not repeat:\n${asked.join('\n')}',
+            _tones[mood] ?? _tones['neutral']!,
+            'Write $count different questions.',
+          ].join('\n\n'),
+        },
+      ],
+    });
+    if (reply.status == HttpStatus.notFound) {
+      throw QuestionWriterException(
+        'The AI model is not downloaded. Run: ollama pull $model',
       );
     }
-    final text = [
-      for (final block in json['content'] as List? ?? const [])
-        if (block is Map && block['type'] == 'text') block['text'],
-    ].join();
-    final parsed = jsonDecode(text);
+    if (reply.status != HttpStatus.ok) {
+      throw QuestionWriterException(
+        'The AI model returned an error (${reply.status}).',
+      );
+    }
+
+    final json = jsonDecode(reply.body);
+    final message = json is Map ? json['message'] : null;
+    final text = message is Map ? message['content'] : null;
+    final parsed = text is String ? jsonDecode(text) : null;
     final list = parsed is Map ? parsed['questions'] : null;
     final questions = [
       if (list is List)
@@ -169,8 +173,37 @@ class QuestionWriter {
           if (q is String && q.trim().isNotEmpty) q.trim(),
     ];
     if (questions.isEmpty) {
-      throw const QuestionWriterException('Claude wrote no questions.');
+      throw const QuestionWriterException(
+        'The AI model wrote no questions. Try rewording the topic.',
+      );
     }
     return questions;
+  }
+
+  Future<({int status, String body})> _call(
+    String method,
+    String path, [
+    Object? json,
+  ]) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 3)
+      ..findProxy = (_) => 'DIRECT';
+    try {
+      final request = await client.openUrl(method, server.resolve(path));
+      if (json != null) {
+        // A fixed length, not chunks.
+        final bytes = utf8.encode(jsonEncode(json));
+        request.headers.contentType = ContentType.json;
+        request.contentLength = bytes.length;
+        request.add(bytes);
+      }
+      final response = await request.close();
+      return (
+        status: response.statusCode,
+        body: await utf8.decodeStream(response),
+      );
+    } finally {
+      client.close(force: true);
+    }
   }
 }
