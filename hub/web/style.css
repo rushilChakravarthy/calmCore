@@ -113,6 +113,21 @@ button.danger.resume { border-color: var(--good); color: var(--good); }
 .paused-banner { color: var(--warn); border-color: var(--warn); }
 .levels { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-bottom: 12px; }
 .levels button { padding: 8px 0; }
-.levels button.on { background: var(--accent); color: #fff; }
 output { width: 64px; }
 .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 14px; }
+[hidden] { display: none !important; }
+.scenes { display: flex; gap: 6px; margin-right: auto; margin-left: 12px; }
+.scenes button[aria-pressed=true], .levels button.on { background: var(--accent); color: var(--card); }
+input[type=text], textarea {
+  width: 100%; font: inherit; color: inherit; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+textarea { display: block; margin: 6px 0 8px; resize: vertical; }
+.ask { display: flex; gap: 8px; }
+.asking {
+  display: flex; gap: 12px; align-items: center; justify-content: space-between;
+  border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
+}
+.asking button { flex: none; }
+.suggestions { list-style: none; padding: 0; margin: 10px 0 12px; display: grid; gap: 6px; }
+.suggestions button { width: 100%; text-align: left; border-color: var(--line); color: var(--text); }

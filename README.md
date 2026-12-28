@@ -12,7 +12,7 @@ browser on the Mac (therapist console)
                  ⇅
         hub on the Mac (Dart)
                  ⇅  Wi-Fi
-   Quest 3 browser (WebXR heights scene)
+   Quest 3 browser (WebXR scenes: heights, public speaking)
 ```
 
 | Folder | What |
@@ -33,15 +33,23 @@ dart run bin/calmcore_hub.dart
 
 Your browser opens the console. Leave the Terminal window open while you work.
 
-## The heights scene on the Quest
+## Opening a scene on the Quest
 
 1. Put the Mac and the Quest on the same Wi-Fi. Campus Wi-Fi often blocks
    devices from reaching each other; a phone hotspot avoids that.
-2. On the Quest, open the **Browser** app and type the `https://…:8443/heights`
+2. Pick the scene at the top of the console: **Heights** or **Public speaking**.
+   On the Quest, open the **Browser** app and type the `https://…:8443/…`
    address the console shows.
 3. The first time, the browser says the connection isn't private, because the
    hub makes its own certificate. Choose **Advanced**, then **Proceed**.
 4. Press **Enter VR**.
+
+The headset follows the scene picked on the console. If you switch while
+someone is in VR, they see the calm room; pulling the trigger leaves VR, the
+new scene opens, and they press **Enter VR** again. A new scene always starts
+at its lowest level.
+
+## The heights scene
 
 You stand on the open roof of a tower in a city: no railings, a scaffold plank
 sticking 4 m out past the front edge, traffic and trees far below, birds and
@@ -86,6 +94,44 @@ for sizes and credits.
 
 On a computer the scene also works without VR: drag to look, W A S D to walk,
 T to throw a ball.
+
+## The public speaking scene
+
+You stand on the stage of a lecture hall with a lectern, facing 60 seats. The
+people in them breathe, blink, look at you, react, and can stand up and ask you
+something.
+
+In the headset, walking, turning and pausing work as in the heights scene.
+A / B bring more / fewer people, only if the console allows it.
+
+**On the console**
+
+- **Audience size**: empty, 1, 3, 8, 15, 30 or 60 people, or anything on the
+  slider.
+- **How they behave**: *Friendly* (smiles, nods), *Neutral*, *Bored* (phones,
+  whispering, dozing) or *Tough* (arms crossed, frowns, shaking heads).
+- **Topic**: shown on the screen behind the speaker.
+- **Question from the audience**: type one or pick a ready-made one. Someone
+  raises a hand, stands up and asks it, in a speech bubble and, if the
+  headset's browser has a voice, out loud. If it doesn't, tick *Read questions
+  aloud on this Mac*. Press **Answered** when the user has replied.
+- **Applause**, for the end of the talk.
+- Pause, distress ratings and the live view work as in the heights scene.
+  Ratings are logged with the audience size and behaviour.
+
+**Questions written by Claude (optional).** Start the hub with an API key from
+the [Claude Console](https://platform.claude.com), and the console can write
+five questions about the topic, to match how the audience behaves:
+
+```sh
+ANTHROPIC_API_KEY=your-key dart run bin/calmcore_hub.dart
+```
+
+Only the topic and the notes you type are sent to Claude, so keep names out of
+them. You read the questions first and choose which to ask. Each click on
+*Write questions* is billed to your key. Never commit the key.
+
+The scene doesn't listen to the user: nothing they say is recorded or sent.
 
 ## Tests
 

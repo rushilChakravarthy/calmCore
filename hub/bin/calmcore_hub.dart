@@ -8,7 +8,10 @@
 //   --remote-console     let other computers on the network open the console
 //   --no-open            do not open the browser on start
 //
-// The heights scene is served over HTTPS on port 8443, because the headset
+// Set ANTHROPIC_API_KEY to let Claude write audience questions for the public
+// speaking scene. Without it, questions are typed or picked from a list.
+//
+// The VR scenes are served over HTTPS on port 8443, because the headset
 // browser only allows VR on https pages. The certificate is self-signed.
 import 'dart:async';
 import 'dart:io';
@@ -28,12 +31,14 @@ Future<void> main(List<String> args) async {
   }
 
   final tls = await _certificate();
+  final apiKey = (Platform.environment['ANTHROPIC_API_KEY'] ?? '').trim();
   final hub = HubServer(
     tls: tls.context,
     port: option('--port', kHubPort),
     hubName: text('--name', 'CalmCore Mac'),
     webRoot: await _webRoot(),
     allowRemoteConsole: args.contains('--remote-console'),
+    questionWriter: apiKey.isEmpty ? null : QuestionWriter(apiKey: apiKey),
   );
   try {
     await hub.start();
@@ -48,6 +53,10 @@ Future<void> main(List<String> args) async {
   hub.statusLines['Headset (HTTPS)'] = hub.boundTlsPort != null
       ? 'Port ${hub.boundTlsPort}'
       : 'Off: ${tls.problem}';
+
+  hub.statusLines['Questions by Claude'] = apiKey.isEmpty
+      ? 'Off (no ANTHROPIC_API_KEY)'
+      : 'On';
 
   Future<void> refreshAddresses() async {
     try {
@@ -70,7 +79,7 @@ Future<void> main(List<String> args) async {
     ..writeln('CalmCore hub is running.')
     ..writeln('  Console:  $consoleUrl  (open this in a browser on this Mac)')
     ..writeln(
-      '  Quest heights scene: ${hub.boundTlsPort == null ? 'needs HTTPS (off)' : hub.addresses.map((a) => 'https://$a:${hub.boundTlsPort}/heights').join(' or ')}',
+      '  Quest: ${hub.boundTlsPort == null ? 'needs HTTPS (off)' : hub.addresses.map((a) => 'https://$a:${hub.boundTlsPort}/${hub.scene}').join(' or ')} (moves to the scene picked on the console)',
     )
     ..writeln(
       '  Test page for any device: open ${hub.addresses.map((a) => 'http://$a:${hub.boundPort}/device').join(' or ')} in its browser',

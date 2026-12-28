@@ -1,5 +1,6 @@
 // End-to-end tests of the hub and client over real sockets on localhost.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:calmcore_hub/calmcore_hub.dart';
@@ -324,5 +325,178 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 200));
     expect(hub.intensity, 0.5);
     await raw.close();
+  });
+
+  /// A raw device on `/ws` and everything the hub has sent it.
+  Future<(WebSocket, List<Message>)> rawDevice(HubServer to) async {
+    final ws = await WebSocket.connect(
+      'ws://127.0.0.1:${to.boundPort}$kWsPath',
+    );
+    final seen = <Message>[];
+    ws.listen((m) => seen.add(Message.tryDecode(m)!));
+    ws.add(
+      Message(
+        MsgType.hello,
+        'x',
+        payload: {'name': 'Headset', 'role': Role.quest},
+      ).encode(),
+    );
+    await waitFor(() => seen.any((m) => m.type == MsgType.welcome));
+    return (ws, seen);
+  }
+
+  group('public speaking', () {
+    test('switching scene starts it at the lowest level', () async {
+      final (ws, seen) = await rawDevice(hub);
+      hub.setIntensity(0.8);
+      hub.setHeadsetControl(true);
+      await waitFor(() => seen.any((m) => m.payload['value'] == 0.8));
+      seen.clear();
+      hub.setScene('nonsense');
+      expect(hub.scene, SceneName.heights);
+      expect(hub.intensity, 0.8);
+
+      hub.setScene(SceneName.speaking);
+      expect(hub.intensity, 0);
+      expect(hub.headsetControl, isFalse);
+      await waitFor(() => seen.any((m) => m.type == MsgType.intensitySet));
+      // The scene comes first, so the old page is calm before the level moves.
+      final order = [
+        for (final m in seen)
+          if (m.type == MsgType.sessionState || m.type == MsgType.intensitySet)
+            m.type,
+      ];
+      expect(order, [MsgType.sessionState, MsgType.intensitySet]);
+      expect(seen.first.payload['scene'], SceneName.speaking);
+      await ws.close();
+    });
+
+    test('questions need an audience and a running session', () async {
+      hub.setIntensity(0.5);
+      hub.askQuestion('In the heights scene?');
+      expect(hub.question, isNull);
+      hub.setScene(SceneName.speaking);
+      hub.askQuestion('To an empty room?');
+      expect(hub.question, isNull);
+      hub.setIntensity(0.25);
+      hub.setPaused(true);
+      hub.askQuestion('While paused?');
+      expect(hub.question, isNull);
+      hub.setPaused(false);
+
+      final (ws, seen) = await rawDevice(hub);
+      hub.setAudience(mood: 'tough', topic: ' Trees ');
+      hub.askQuestion('  Why trees?  ');
+      await waitFor(() => seen.any((m) => m.payload['question'] != null));
+      final state = seen.last.payload;
+      expect(state['mood'], 'tough');
+      expect(state['topic'], 'Trees');
+      expect((state['question'] as Map)['text'], 'Why trees?');
+
+      hub.setAudience(mood: 'furious'); // unknown: unchanged
+      hub.reportSuds(4);
+      expect(hub.sudsLog.last.mood, 'tough');
+      expect(hub.sudsLog.last.scene, SceneName.speaking);
+
+      // Emptying the room ends the question.
+      hub.setIntensity(0);
+      expect(hub.question, isNull);
+      await ws.close();
+    });
+  });
+
+  group('question writer', () {
+    late HttpServer claude;
+    late Map<String, dynamic> asked;
+    late HttpHeaders headers;
+    var status = 200;
+    Object answer = const {};
+
+    setUp(() async {
+      status = 200;
+      claude = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      claude.listen((request) async {
+        headers = request.headers;
+        asked = jsonDecode(await utf8.decodeStream(request));
+        request.response.statusCode = status;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(answer));
+        await request.response.close();
+      });
+    });
+    tearDown(() => claude.close(force: true));
+
+    QuestionWriter writer() => QuestionWriter(
+      apiKey: 'test-key',
+      endpoint: Uri.parse('http://127.0.0.1:${claude.port}/v1/messages'),
+    );
+
+    Map<String, dynamic> message(String text, {String stop = 'end_turn'}) => {
+      'stop_reason': stop,
+      'content': [
+        {'type': 'thinking', 'thinking': ''},
+        {'type': 'text', 'text': text},
+      ],
+    };
+
+    test('the console gets questions about the topic', () async {
+      answer = message('{"questions": ["Why trees?", " ", "Who pays? ₹"]}');
+      final aiHub = HubServer(port: 0, questionWriter: writer());
+      await aiHub.start();
+      final ws = await WebSocket.connect(
+        'ws://127.0.0.1:${aiHub.boundPort}$kConsolePath',
+      );
+      final seen = <Message>[];
+      ws.listen((m) => seen.add(Message.tryDecode(m)!));
+      ws.add(
+        Message(
+          MsgType.questionsSuggest,
+          'console',
+          payload: {'topic': 'More trees', 'said': 'Shade cools paths'},
+        ).encode(),
+      );
+      await waitFor(
+        () => seen.any((m) => m.type == MsgType.questionsSuggested),
+      );
+      final reply = seen.lastWhere((m) => m.type == MsgType.questionsSuggested);
+      expect(reply.payload['questions'], ['Why trees?', 'Who pays? ₹']);
+      expect(headers.value('x-api-key'), 'test-key');
+      final prompt = jsonEncode(asked['messages']);
+      expect(prompt, contains('More trees'));
+      expect(prompt, contains('Shade cools paths'));
+      await ws.close();
+      await aiHub.dispose();
+    });
+
+    test('failures become a sentence for the therapist', () async {
+      Future<void> fails(String words) => expectLater(
+        writer().write(topic: 'x'),
+        throwsA(
+          isA<QuestionWriterException>().having(
+            (e) => e.message,
+            'message',
+            contains(words),
+          ),
+        ),
+      );
+      answer = const {'type': 'error'};
+      status = 401;
+      await fails('API key');
+      status = 529;
+      await fails('busy');
+      status = 500;
+      await fails('error (500)');
+      status = 200;
+      answer = message('', stop: 'refusal');
+      await fails('no questions');
+      answer = message('not json');
+      await fails("couldn't be read");
+      final gone = writer();
+      await claude.close(force: true);
+      await expectLater(
+        gone.write(topic: 'x'),
+        throwsA(isA<QuestionWriterException>()),
+      );
+    });
   });
 }

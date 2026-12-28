@@ -19,116 +19,40 @@
 //   both grips together: pause
 // On a computer: drag to look, W A S D to walk, T to throw a ball.
 //
-// Safety:
-//   - both grips pause at once, even before the hub answers;
-//   - losing the hub for 6 seconds also shows the calm room, because the
-//     therapist can no longer control the session;
-//   - stick walking stops at the roof edge and at the plank's end. Real
-//     steps can't be stopped, so keep a clear play area (Guardian on).
+// Pausing, the calm room and the lost-link rule are in shared.js. Here, stick
+// walking stops at the roof edge and at the plank's end. Real steps can't be
+// stopped, so keep a clear play area (Guardian on).
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import {
+  SPECTATE, EYE_HEIGHT, box, canvas, createHands, createHubLink, createLevelFader, createPoseSender,
+  createSpectator, createWalker, makeCalmRoom, makeFade, makeNoise, makeRenderer, makeTextPanel,
+  mergeGeometries, mulberry32, noiseSource, requestLevel, round, setupPage, std, texture,
+} from './shared.js';
 
-const SPECTATE = new URLSearchParams(location.search).has('spectate');
 const MAX_HEIGHT = 200; // metres at intensity 1, same as the console
 const LEVELS = [0, 4, 10, 20, 40, 80, 120, 200]; // A / B steps through these
-const WALK_SPEED = 1.3; // m/s, a calm walk
-const SNAP_TURN = Math.PI / 6;
-const EYE_HEIGHT = 1.6; // outside VR only
 const ROOF_HALF = 12; // the roof is 24 m × 24 m
 const PLANK = { x0: -0.3, x1: 0.3, z0: -ROOF_HALF - 4.2, z1: -ROOF_HALF };
 const PLANK_SAG = 0.05; // metres the far end dips when you stand there
 const SPAWN = new THREE.Vector3(0, 0, -8); // 4 m from the front edge
-const POSE_EVERY = 50; // ms between view poses sent to the console
 const MODEL_LOTS = 24; // city lots given to downloaded building models
 
 // Building models dropped into hub/web/models/ (.glb or .gltf), if any.
 const MODELS = await fetch('/models/list').then((r) => r.json()).catch(() => []);
 
-// ---------------------------------------------------------------- hub link --
-
-const hub = {
-  socket: null,
-  deviceId: null,
-  connected: false,
-  intensity: 0,
-  paused: false,
-  headsetControl: false,
-  lastHeard: 0,
-};
-const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
-const deviceName = isQuest ? 'Quest 3 (heights scene)' : 'Heights scene (browser)';
-let localPause = false; // pause pressed here; cleared when the hub resumes
-
-function send(type, payload = {}) {
-  if (hub.socket && hub.socket.readyState === WebSocket.OPEN) {
-    hub.socket.send(JSON.stringify({ type, from: hub.deviceId || deviceName, ts: Date.now(), payload }));
-  }
-}
-
-function connect() {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const socket = new WebSocket(`${scheme}://${location.host}${SPECTATE ? '/console' : '/ws'}`);
-  hub.socket = socket;
-  socket.onopen = () => {
-    hub.lastHeard = performance.now();
-    if (SPECTATE) {
-      hub.connected = true;
-    } else {
-      send('hello', { name: deviceName, role: isQuest ? 'quest' : 'tool', platform: 'webxr', protocol: 1 });
-    }
-  };
-  socket.onmessage = (event) => {
-    hub.lastHeard = performance.now();
-    let msg;
-    try { msg = JSON.parse(event.data); } catch { return; }
-    const p = msg.payload || {};
-    switch (msg.type) {
-      case 'welcome':
-        hub.deviceId = p.deviceId;
-        hub.connected = true;
-        if (typeof p.intensity === 'number') hub.intensity = clamp01(p.intensity);
-        hub.paused = !!p.paused;
-        hub.headsetControl = !!p.headsetControl;
-        break;
-      case 'ping':
-        send('pong', { id: p.id });
-        break;
-      case 'intensity.set':
-        if (typeof p.value === 'number') hub.intensity = clamp01(p.value);
-        break;
-      case 'session.state':
-        hub.paused = !!p.paused;
-        hub.headsetControl = !!p.headsetControl;
-        if (!hub.paused) localPause = false; // the therapist resumed
-        break;
-      case 'view.pose':
-        spectator.onPose(msg.from, p);
-        break;
-    }
-  };
-  socket.onclose = () => {
-    hub.connected = false;
-    hub.deviceId = null;
-    setTimeout(connect, 1000);
-  };
-}
-
-const clamp01 = (v) => Math.min(1, Math.max(0, v));
-const linkAlive = () => hub.connected && performance.now() - hub.lastHeard < 6000;
-
 // --------------------------------------------------------------- renderer --
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const renderer = makeRenderer();
 renderer.toneMappingExposure = 1.05;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.xr.enabled = !SPECTATE;
-renderer.xr.setReferenceSpaceType('local-floor');
-renderer.xr.setFoveation(0.5);
-document.body.prepend(renderer.domElement);
+
+const hub = createHubLink({
+  sceneName: 'heights',
+  isPresenting: () => renderer.xr.isPresenting,
+  onMessage: (type, p) => { if (type === 'view.pose') spectator.onPose(p); },
+});
 
 const scene = new THREE.Scene();
 const fogColor = new THREE.Color(0xc9dcea);
@@ -155,7 +79,8 @@ sun.shadow.normalBias = 0.03;
 scene.add(sun, sun.target);
 
 const rand = mulberry32(11);
-const std = (color, roughness = 0.8, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const noise = makeNoise(rand);
+
 
 // -------------------------------------------------------------- sky + env --
 
@@ -327,10 +252,6 @@ function addBlock(parts, w, h, d, x, z, y0 = 0) {
   scaleBoxUVs(g, w / TILE_W, d / TILE_W, h / TILE_H);
   g.translate(x, y0 + h / 2, z);
   parts.push(g);
-}
-
-function box(w, h, d, x, y, z) {
-  return new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z);
 }
 
 const modelLots = []; // { x, z } where a downloaded model stands instead
@@ -836,76 +757,15 @@ function updateThrowables(t, dt) {
   }
 }
 
-// ----------------------------------------------------------- calm and fade --
+// ------------------------------------------------- calm, fade, controllers --
 
-// The calm room shown while paused or when the hub is lost.
-const calm = new THREE.Group();
-calm.visible = false;
+const calm = makeCalmRoom();
 rig.add(calm);
-{
-  const room = new THREE.Mesh(new THREE.SphereGeometry(6, 32, 16), new THREE.MeshBasicMaterial({ color: 0x9fb8bf, side: THREE.BackSide, fog: false }));
-  room.position.y = 1.5;
-  calm.add(room);
-  const floor = new THREE.Mesh(new THREE.CircleGeometry(6, 32), new THREE.MeshBasicMaterial({ color: 0x7d969c, fog: false }));
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = 0.002;
-  calm.add(floor);
-}
-
-// Black sphere around the head for fading between heights.
-const fade = new THREE.Mesh(
-  new THREE.SphereGeometry(0.3, 16, 8),
-  new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.BackSide, transparent: true, opacity: 0, depthTest: false, fog: false }),
-);
-fade.renderOrder = 1000;
-camera.add(fade);
-
-// A message panel that follows the head.
+const fade = makeFade();
 const panel = makeTextPanel();
-panel.mesh.position.set(0, -0.05, -1.4);
-camera.add(panel.mesh);
+camera.add(fade, panel.mesh);
 
-// ------------------------------------------------------------- controllers --
-
-function controllerModel() {
-  const model = new THREE.Group();
-  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.11, 12), std(0x2b2f33, 0.6));
-  handle.rotation.x = Math.PI / 2.6;
-  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.045, 0.008, 8, 24), std(0x3c4247, 0.5));
-  ring.position.set(0, 0.03, -0.035);
-  ring.rotation.x = Math.PI / 2.5;
-  model.add(handle, ring);
-  return model;
-}
-
-const hands = SPECTATE ? [] : [0, 1].map((i) => {
-  const ray = renderer.xr.getController(i); // pointing pose: events
-  const grip = renderer.xr.getControllerGrip(i); // holding pose: models
-  rig.add(ray, grip);
-  grip.add(controllerModel());
-  const hand = {
-    ray, grip, gamepad: null, handedness: '', held: null, squeezing: false, turned: false,
-    last: new THREE.Vector3(), vel: new THREE.Vector3(), pressed: {},
-  };
-  ray.addEventListener('connected', (e) => {
-    hand.gamepad = e.data.gamepad;
-    hand.handedness = e.data.handedness;
-  });
-  ray.addEventListener('disconnected', () => { hand.gamepad = null; });
-  ray.addEventListener('selectstart', () => grab(hand));
-  ray.addEventListener('selectend', () => release(hand));
-  ray.addEventListener('squeezestart', () => {
-    hand.squeezing = true;
-    if (hands.every((h) => h.squeezing)) requestPause();
-  });
-  ray.addEventListener('squeezeend', () => { hand.squeezing = false; });
-  return hand;
-});
-
-function requestPause() {
-  localPause = true;
-  send('session.pause', { reason: 'headset grip' });
-}
+const hands = createHands({ renderer, rig, hub, onSelect: grab, onRelease: release });
 
 function grab(hand) {
   const p = hand.grip.getWorldPosition(new THREE.Vector3());
@@ -942,14 +802,15 @@ function pulse(hand, strength, ms) {
 
 // ---------------------------------------------------------------- walking --
 
-const keys = new Set();
-if (!SPECTATE) {
-  window.addEventListener('keydown', (e) => {
-    keys.add(e.code);
-    if (e.code === 'KeyT') throwFromCamera();
-  });
-  window.addEventListener('keyup', (e) => keys.delete(e.code));
-}
+const walker = createWalker({
+  rig,
+  camera,
+  hands,
+  walkable,
+  onLevel: (step) => requestLevel({ hub, step, levels: LEVELS, max: MAX_HEIGHT, panel, refusal: 'The therapist sets the height' }),
+});
+const { headWorld } = walker;
+if (!SPECTATE) window.addEventListener('keydown', (e) => { if (e.code === 'KeyT') throwFromCamera(); });
 
 function walkable(x, z) {
   if (roofY < 0.5) return Math.hypot(x, z) < 40; // the street-level plaza
@@ -959,89 +820,6 @@ function walkable(x, z) {
     if (x > x0 - 0.25 && x < x1 + 0.25 && z > z0 - 0.25 && z < z1 + 0.25) return false;
   }
   return true;
-}
-
-const head = new THREE.Vector3();
-function headWorld() {
-  camera.getWorldPosition(head);
-  return head;
-}
-
-// Moves the rig so the head goes by (dx, dz), one axis at a time, so the
-// user slides along an edge instead of stopping dead.
-function walk(dx, dz) {
-  const h = headWorld().clone();
-  if (walkable(h.x + dx, h.z)) {
-    rig.position.x += dx;
-    h.x += dx;
-  }
-  if (walkable(h.x, h.z + dz)) rig.position.z += dz;
-}
-
-function snapTurn(angle) {
-  const before = headWorld().clone();
-  rig.rotation.y += angle;
-  rig.updateMatrixWorld(true);
-  const after = headWorld();
-  rig.position.x += before.x - after.x;
-  rig.position.z += before.z - after.z;
-}
-
-const forward = new THREE.Vector3();
-const right = new THREE.Vector3();
-function moveInput(dt) {
-  let mx = 0;
-  let mz = 0;
-  for (const hand of hands) {
-    const gp = hand.gamepad;
-    if (!gp) continue;
-    const ax = gp.axes[2] || 0;
-    const ay = gp.axes[3] || 0;
-    if (hand.handedness === 'left') {
-      if (Math.hypot(ax, ay) > 0.15) { mx += ax; mz += ay; }
-    } else if (hand.handedness === 'right') {
-      if (Math.abs(ax) > 0.7 && !hand.turned) {
-        snapTurn(ax > 0 ? -SNAP_TURN : SNAP_TURN);
-        hand.turned = true;
-      } else if (Math.abs(ax) < 0.3) {
-        hand.turned = false;
-      }
-      // A (button 4) up a level, B (button 5) down.
-      for (const [index, step] of [[4, 1], [5, -1]]) {
-        const down = !!(gp.buttons[index] && gp.buttons[index].pressed);
-        if (down && !hand.pressed[index]) stepLevel(step);
-        hand.pressed[index] = down;
-      }
-    }
-  }
-  if (keys.has('KeyW') || keys.has('ArrowUp')) mz -= 1;
-  if (keys.has('KeyS') || keys.has('ArrowDown')) mz += 1;
-  if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
-  if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
-  if (!mx && !mz) return;
-
-  camera.getWorldDirection(forward);
-  forward.y = 0;
-  forward.normalize();
-  right.crossVectors(forward, THREE.Object3D.DEFAULT_UP).normalize();
-  const len = Math.min(1, Math.hypot(mx, mz));
-  const dirX = forward.x * -mz + right.x * mx;
-  const dirZ = forward.z * -mz + right.z * mx;
-  const n = Math.hypot(dirX, dirZ) || 1;
-  const step = WALK_SPEED * len * dt;
-  walk((dirX / n) * step, (dirZ / n) * step);
-}
-
-function stepLevel(step) {
-  if (!hub.headsetControl) {
-    flash('The therapist sets the height');
-    return;
-  }
-  const current = hub.intensity * MAX_HEIGHT;
-  const ordered = step > 0 ? LEVELS : [...LEVELS].reverse();
-  const next = ordered.find((h) => (step > 0 ? h > current + 0.5 : h < current - 0.5));
-  if (next === undefined) return;
-  send('intensity.request', { value: next / MAX_HEIGHT });
 }
 
 function throwFromCamera() {
@@ -1064,8 +842,6 @@ function plankSag(x, z) {
 // ----------------------------------------------------------- height change --
 
 let roofY = 0; // the height the roof is at now
-let changing = null; // { phase: 'out' | 'in', t }
-let settleSince = 0;
 
 function setRoof(h) {
   roofY = h;
@@ -1083,161 +859,52 @@ function setRoof(h) {
   for (const o of throwables) if (!o.held) resetThrowable(o);
 }
 
-function updateHeight(dt, t) {
-  const target = hub.intensity * MAX_HEIGHT;
-  if (Math.abs(target - roofY) <= 0.05) {
-    settleSince = 0;
-  } else if (!changing) {
-    // Wait for the slider to settle before fading.
-    if (!settleSince) settleSince = t;
-    if (t - settleSince > 500) changing = { phase: 'out', t: 0 };
-  }
-  if (!changing) return;
-  changing.t += dt;
-  const D = 0.6;
-  if (changing.phase === 'out') {
-    fade.material.opacity = Math.min(1, changing.t / D);
-    if (changing.t >= D) {
-      const to = hub.intensity * MAX_HEIGHT;
-      setRoof(to);
-      // Back to the start spot if you were on the plank or off the roof.
-      const h = headWorld();
-      if (!walkable(h.x, h.z) || onPlank(h.x, h.z)) {
-        rig.position.x += SPAWN.x - h.x;
-        rig.position.z += SPAWN.z - h.z;
-      }
-      flash(to < 0.5 ? 'Street level' : `${Math.round(to)} m up`);
-      changing = { phase: 'in', t: 0 };
+const updateHeight = createLevelFader({
+  fade,
+  differs: () => Math.abs(hub.intensity * MAX_HEIGHT - roofY) > 0.05,
+  apply() {
+    const to = hub.intensity * MAX_HEIGHT;
+    setRoof(to);
+    // Back to the start spot if you were on the plank or off the roof.
+    const h = headWorld();
+    if (!walkable(h.x, h.z) || onPlank(h.x, h.z)) {
+      rig.position.x += SPAWN.x - h.x;
+      rig.position.z += SPAWN.z - h.z;
     }
-  } else {
-    fade.material.opacity = Math.max(0, 1 - changing.t / D);
-    if (changing.t >= D) changing = null;
-  }
-}
-
-// -------------------------------------------------- view pose (to console) --
-
-const tmpQ = new THREE.Quaternion();
-const tmpP = new THREE.Vector3();
-const round = (v) => Math.round(v * 1000) / 1000;
-function poseOf(obj) {
-  obj.getWorldPosition(tmpP);
-  obj.getWorldQuaternion(tmpQ);
-  return [tmpP.x, tmpP.y, tmpP.z, tmpQ.x, tmpQ.y, tmpQ.z, tmpQ.w].map(round);
-}
-
-let lastPoseSent = 0;
-function sendPose(t, calmNow) {
-  if (t - lastPoseSent < POSE_EVERY || !hub.deviceId) return;
-  lastPoseSent = t;
-  const handPose = (side) => {
-    const hand = hands.find((h) => h.handedness === side && h.gamepad);
-    return hand ? poseOf(hand.grip) : null;
-  };
-  send('view.pose', {
-    head: poseOf(camera),
-    left: handPose('left'),
-    right: handPose('right'),
-    roof: round(roofY),
-    calm: calmNow,
-    fade: round(fade.material.opacity),
-    vr: renderer.xr.isPresenting,
-    objects: throwables.map((o) => [...o.mesh.getWorldPosition(tmpP).toArray().map(round), o.held ? 1 : 0]),
-  });
-}
-
-// ------------------------------------------------------ spectator (console) --
-
-const spectator = {
-  pose: null,
-  poseAt: 0,
-  mode: 'eyes', // 'eyes' | 'behind' | 'above'
-  head: { p: new THREE.Vector3(0, EYE_HEIGHT, -8), q: new THREE.Quaternion() },
-  onPose(from, p) {
-    if (!SPECTATE) return;
-    this.pose = p;
-    this.poseAt = performance.now();
+    panel.flash(to < 0.5 ? 'Street level' : `${Math.round(to)} m up`);
   },
-};
+});
 
-// The user's body, shown in the "behind" and "above" views.
-const avatar = new THREE.Group();
-avatar.visible = false;
-scene.add(avatar);
-const avatarHead = new THREE.Group();
-const avatarHands = [controllerModel(), controllerModel()];
-const avatarBody = new THREE.Mesh(new THREE.CapsuleGeometry(0.17, 0.75, 6, 14), std(0x3e6b84, 0.8));
-{
-  const skin = std(0xd9b49a, 0.7);
-  const shell = std(0xf2f2f2, 0.4);
-  const skull = new THREE.Mesh(new THREE.SphereGeometry(0.11, 20, 14), skin);
-  const visor = new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.09, 0.11), shell);
-  visor.position.set(0, 0.01, -0.08);
-  const lens = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.07, 0.01), std(0x111111, 0.2));
-  lens.position.set(0, 0.01, -0.136);
-  const strap = new THREE.Mesh(new THREE.TorusGeometry(0.115, 0.012, 6, 24), shell);
-  strap.rotation.x = Math.PI / 2;
-  avatarHead.add(skull, visor, lens, strap);
-  for (const hm of avatarHands) hm.add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 10), skin));
-  avatar.add(avatarHead, avatarBody, ...avatarHands);
-  avatar.traverse((o) => { o.castShadow = true; });
-}
+// --------------------------------------------------- the console's live view --
 
-const specCam = new THREE.PerspectiveCamera(80, window.innerWidth / window.innerHeight, 0.05, 4000);
+const tmpP = new THREE.Vector3();
+const sendPose = createPoseSender({
+  hub, renderer, camera, hands, fade,
+  extra: () => ({
+    roof: round(roofY),
+    objects: throwables.map((o) => [...o.mesh.getWorldPosition(tmpP).toArray().map(round), o.held ? 1 : 0]),
+  }),
+});
 
-function applyPose(arr, obj) {
-  obj.position.set(arr[0], arr[1], arr[2]);
-  obj.quaternion.set(arr[3], arr[4], arr[5], arr[6]);
-}
+const spectator = createSpectator({ scene, start: new THREE.Vector3(0, EYE_HEIGHT, -8) });
 
 function updateSpectator(dt) {
-  const p = spectator.pose;
-  const live = !!p && performance.now() - spectator.poseAt < 3000;
-  if (live) {
+  const p = spectator.pose();
+  if (p) {
     if (Math.abs(p.roof - roofY) > 0.01) setRoof(p.roof);
     fade.material.opacity = p.fade;
-    // Smooth between 20 Hz updates.
-    const k = 1 - Math.exp(-dt * 18);
-    spectator.head.p.lerp(tmpP.set(p.head[0], p.head[1], p.head[2]), k);
-    spectator.head.q.slerp(tmpQ.set(p.head[3], p.head[4], p.head[5], p.head[6]), k);
+    const k = spectator.blend(dt);
     p.objects.forEach((o, i) => {
       if (throwables[i]) throwables[i].mesh.position.lerp(tmpP.set(o[0], o[1], o[2]), k);
     });
-    [p.left, p.right].forEach((hp, i) => {
-      avatarHands[i].visible = !!hp;
-      if (hp) applyPose(hp, avatarHands[i]);
-    });
   }
-  const hp = spectator.head.p;
-  avatarHead.position.copy(hp);
-  avatarHead.quaternion.copy(spectator.head.q);
-  // The body hangs below the head, turned with the head's yaw.
-  const yaw = new THREE.Euler().setFromQuaternion(spectator.head.q, 'YXZ').y;
-  avatarBody.position.set(hp.x + Math.sin(yaw) * 0.06, hp.y - 0.62, hp.z + Math.cos(yaw) * 0.06);
-  avatarBody.rotation.set(0, yaw, 0);
-
-  if (spectator.mode === 'eyes') {
-    avatar.visible = false;
-    specCam.position.copy(hp);
-    specCam.quaternion.copy(spectator.head.q);
-    specCam.fov = 80;
-  } else {
-    avatar.visible = true;
-    const offset = spectator.mode === 'behind'
-      ? new THREE.Vector3(Math.sin(yaw) * 2.6, 0.9, Math.cos(yaw) * 2.6)
-      : new THREE.Vector3(Math.sin(yaw) * 0.5, 9, Math.cos(yaw) * 0.5 + 0.01);
-    specCam.position.copy(hp).add(offset);
-    specCam.lookAt(hp.x, hp.y - (spectator.mode === 'behind' ? 0.6 : 1.5), hp.z);
-    specCam.fov = 65;
-  }
-  specCam.updateProjectionMatrix();
-
-  const calmNow = live && p.calm;
+  spectator.update(dt);
+  const calmNow = !!p && p.calm;
   world.visible = !calmNow;
   calm.visible = calmNow;
   if (calm.parent !== scene) scene.attach(calm);
-  calm.position.set(hp.x, roofY, hp.z);
-  return { live, p };
+  calm.position.set(spectator.head.p.x, roofY, spectator.head.p.z);
+  return p;
 }
 
 // One line for the therapist: where the user is and what they're doing.
@@ -1255,7 +922,7 @@ function describe(p, hp) {
       parts.push('stepped past the edge with real steps');
     }
   }
-  const pitch = new THREE.Euler().setFromQuaternion(spectator.head.q, 'YXZ').x;
+  const pitch = spectator.look().x;
   const deg = Math.round((pitch * 180) / Math.PI);
   parts.push(deg < -25 ? `looking down ${-deg}°` : deg > 15 ? 'looking up' : 'looking ahead');
   const held = (p.objects || []).map((o, i) => (o[3] ? throwables[i].name : null)).filter(Boolean);
@@ -1264,66 +931,7 @@ function describe(p, hp) {
   return parts.join(' · ');
 }
 
-// --------------------------------------------------------------- VR button --
-
-const enterButton = document.getElementById('enter');
-if (SPECTATE) {
-  document.body.classList.add('spectate');
-  for (const b of document.querySelectorAll('[data-view]')) {
-    b.addEventListener('click', () => {
-      spectator.mode = b.dataset.view;
-      for (const o of document.querySelectorAll('[data-view]')) o.classList.toggle('on', o === b);
-    });
-  }
-} else if (navigator.xr) {
-  navigator.xr.isSessionSupported('immersive-vr').then((ok) => {
-    enterButton.disabled = !ok;
-    enterButton.textContent = ok ? 'Enter VR' : 'VR not available in this browser';
-  });
-} else {
-  enterButton.textContent = window.isSecureContext ? 'VR not available in this browser' : 'VR needs the https:// address';
-}
-enterButton.addEventListener('click', async () => {
-  startSound();
-  const current = renderer.xr.getSession();
-  if (current) {
-    await current.end();
-    return;
-  }
-  const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
-  session.addEventListener('end', () => {
-    enterButton.textContent = 'Enter VR';
-    camera.position.set(0, EYE_HEIGHT, 0);
-  });
-  await renderer.xr.setSession(session);
-  enterButton.textContent = 'Exit VR';
-});
-
-// Look around with the mouse or a finger outside VR.
-{
-  let dragging = false;
-  let yaw = 0;
-  let pitch = -0.2;
-  const el = renderer.domElement;
-  camera.rotation.set(pitch, yaw, 0, 'YXZ');
-  el.addEventListener('pointerdown', (e) => { dragging = true; el.setPointerCapture(e.pointerId); startSound(); });
-  el.addEventListener('pointerup', () => { dragging = false; });
-  el.addEventListener('pointermove', (e) => {
-    if (!dragging || renderer.xr.isPresenting || SPECTATE) return;
-    yaw -= e.movementX * 0.004;
-    pitch = Math.max(-1.5, Math.min(1.4, pitch - e.movementY * 0.004));
-    camera.rotation.set(pitch, yaw, 0, 'YXZ');
-  });
-  window.lookAt = (p, y) => { pitch = p; yaw = y; camera.rotation.set(pitch, yaw, 0, 'YXZ'); }; // for tests
-}
-
-window.addEventListener('resize', () => {
-  for (const c of [camera, specCam]) {
-    c.aspect = window.innerWidth / window.innerHeight;
-    c.updateProjectionMatrix();
-  }
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+setupPage({ renderer, camera, specCam: spectator.camera, hub, startSound });
 
 // ------------------------------------------------------------------- sound --
 
@@ -1332,32 +940,17 @@ let sound = null;
 function startSound() {
   if (sound || SPECTATE) return;
   const ctx = new AudioContext();
-  const noiseSource = (seconds, brown) => {
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * seconds, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let last = 0;
-    for (let i = 0; i < data.length; i++) {
-      const white = Math.random() * 2 - 1;
-      last = (last + 0.02 * white) / 1.02;
-      data[i] = brown ? last * 3.5 : white;
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.loop = true;
-    src.start();
-    return src;
-  };
   const windFilter = ctx.createBiquadFilter();
   windFilter.type = 'lowpass';
   const windGain = ctx.createGain();
   windGain.gain.value = 0;
-  noiseSource(5, true).connect(windFilter).connect(windGain).connect(ctx.destination);
+  noiseSource(ctx, 5, true).connect(windFilter).connect(windGain).connect(ctx.destination);
   const cityFilter = ctx.createBiquadFilter();
   cityFilter.type = 'lowpass';
   cityFilter.frequency.value = 260;
   const cityGain = ctx.createGain();
   cityGain.gain.value = 0;
-  noiseSource(4, false).connect(cityFilter).connect(cityGain).connect(ctx.destination);
+  noiseSource(ctx, 4, false).connect(cityFilter).connect(cityGain).connect(ctx.destination);
   sound = { ctx, windFilter, windGain, cityGain };
 }
 
@@ -1376,14 +969,6 @@ function updateSound(t, calmNow) {
 const info = document.getElementById('info');
 const link = document.getElementById('link');
 let lastT = performance.now();
-let lastPanel = '';
-let flashText = '';
-let flashUntil = 0;
-
-function flash(text) {
-  flashText = text;
-  flashUntil = performance.now() + 2500;
-}
 
 setRoof(0);
 
@@ -1394,19 +979,19 @@ renderer.setAnimationLoop((t) => {
   updateBirds(t, dt);
 
   if (SPECTATE) {
-    const { live, p } = updateSpectator(dt);
-    info.textContent = describe(live ? p : null, spectator.head.p);
-    link.textContent = live ? 'Live' : 'No headset';
-    link.className = `pill ${live ? 'on' : 'off'}`;
-    renderer.render(scene, specCam);
+    const p = updateSpectator(dt);
+    info.textContent = describe(p, spectator.head.p);
+    link.textContent = p ? 'Live' : 'No headset';
+    link.className = `pill ${p ? 'on' : 'off'}`;
+    renderer.render(scene, spectator.camera);
     return;
   }
 
-  const alive = linkAlive();
-  const calmNow = hub.paused || localPause || !alive;
+  const alive = hub.alive();
+  const calmNow = hub.calm();
 
   updateHeight(dt, t);
-  if (!calmNow) moveInput(dt);
+  if (!calmNow) walker.update(dt);
 
   // Stand a little lower at the far end of the plank, and bend it.
   const h = headWorld();
@@ -1428,15 +1013,7 @@ renderer.setAnimationLoop((t) => {
   calm.visible = calmNow;
   if (calmNow) for (const hand of hands) release(hand);
 
-  const message = !alive
-    ? 'Waiting for the therapist\u2019s console\u2026'
-    : calmNow
-      ? 'Paused. Breathe slowly.\nYou are safe.'
-      : t < flashUntil ? flashText : '';
-  if (message !== lastPanel) {
-    panel.set(message);
-    lastPanel = message;
-  }
+  panel.update(calmNow ? hub.calmMessage() : '', t);
 
   if (!renderer.xr.isPresenting) camera.position.set(0, EYE_HEIGHT, 0);
 
@@ -1449,67 +1026,9 @@ renderer.setAnimationLoop((t) => {
   renderer.render(scene, camera);
 });
 
-connect();
+hub.connect();
 
 // ----------------------------------------------------------------- helpers --
-
-function canvas(size, draw) {
-  const c = document.createElement('canvas');
-  c.width = c.height = size;
-  draw(c.getContext('2d'));
-  return c;
-}
-
-// Speckles of grey between lo and hi, for a less flat look.
-function noise(g, size, count, [lo, hi], alpha) {
-  for (let i = 0; i < count; i++) {
-    const v = lo + Math.floor(rand() * (hi - lo));
-    g.fillStyle = `rgba(${v},${v},${v - 4},${alpha})`;
-    g.fillRect(rand() * size, rand() * size, 1 + rand() * 1.5, 1 + rand() * 1.5);
-  }
-}
-
-function texture(c, rx, ry) {
-  const tex = new THREE.CanvasTexture(c);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(rx, ry);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 8;
-  return tex;
-}
-
-function makeTextPanel() {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 256;
-  const g = c.getContext('2d');
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.0, 0.25),
-    new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, fog: false, toneMapped: false }),
-  );
-  mesh.renderOrder = 1001;
-  return {
-    mesh,
-    set(text) {
-      g.clearRect(0, 0, c.width, c.height);
-      mesh.visible = text.length > 0;
-      if (!text) return;
-      g.fillStyle = 'rgba(23, 38, 43, 0.75)';
-      g.beginPath();
-      g.roundRect(0, 0, c.width, c.height, 40);
-      g.fill();
-      g.fillStyle = '#ffffff';
-      g.textAlign = 'center';
-      g.textBaseline = 'middle';
-      g.font = '600 64px -apple-system, Segoe UI, Roboto, sans-serif';
-      const lines = text.split('\n');
-      lines.forEach((line, i) => g.fillText(line, c.width / 2, c.height / 2 + (i - (lines.length - 1) / 2) * 80));
-      tex.needsUpdate = true;
-    },
-  };
-}
 
 // BoxGeometry faces, in order: +x, -x, +y, -y, +z, -z (6 vertices each once
 // non-indexed). Scale each face's UVs so windows keep a real-world size.
@@ -1522,33 +1041,4 @@ function scaleBoxUVs(geo, wRepeat, dRepeat, hRepeat) {
       uv.setXY(i, su ? uv.getX(i) * su : 0.01, sv ? uv.getY(i) * sv : 0.01);
     }
   }
-}
-
-function mergeGeometries(geos, withUV = true, withColor = false) {
-  const total = geos.reduce((n, g) => n + g.attributes.position.count, 0);
-  const merged = new THREE.BufferGeometry();
-  const names = ['position', 'normal'];
-  if (withUV) names.push('uv');
-  if (withColor) names.push('color');
-  for (const name of names) {
-    const size = geos[0].attributes[name].itemSize;
-    const array = new Float32Array(total * size);
-    let offset = 0;
-    for (const g of geos) {
-      array.set(g.attributes[name].array, offset);
-      offset += g.attributes[name].array.length;
-    }
-    merged.setAttribute(name, new THREE.BufferAttribute(array, size));
-  }
-  return merged;
-}
-
-function mulberry32(seed) {
-  return () => {
-    seed |= 0;
-    seed = (seed + 0x6d2b79f5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }

@@ -39,7 +39,26 @@ abstract final class MsgType {
   static const sudsReport = 'suds.report'; // console or device -> hub
   static const consoleState = 'console.state'; // hub -> console
   static const consolePingAll = 'console.pingAll'; // console -> hub
+  static const sceneSet = 'scene.set'; // console -> hub
+  static const audienceState = 'audience.state'; // hub -> device
+  static const audienceSet = 'audience.set'; // console -> hub
+  static const audienceAsk = 'audience.ask'; // console -> hub
+  static const audienceAnswered = 'audience.answered'; // console -> hub
+  static const audienceApplaud =
+      'audience.applaud'; // console -> hub -> device, console
+  static const questionsSuggest = 'questions.suggest'; // console -> hub
+  static const questionsSuggested = 'questions.suggested'; // hub -> console
 }
+
+/// The VR scenes, each served at `/<name>`.
+abstract final class SceneName {
+  static const heights = 'heights';
+  static const speaking = 'speaking';
+  static const all = {heights, speaking};
+}
+
+/// How the audience behaves in the public speaking scene.
+const Set<String> kAudienceMoods = {'friendly', 'neutral', 'bored', 'tough'};
 
 /// Device roles a client can announce in `hello`.
 abstract final class Role {
