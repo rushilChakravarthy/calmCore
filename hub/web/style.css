@@ -125,10 +125,12 @@ input[type=text], textarea {
 textarea { display: block; margin: 6px 0 8px; resize: vertical; }
 .ai-actions { display: flex; gap: 8px 16px; align-items: center; flex-wrap: wrap; }
 .ask { display: flex; gap: 8px; }
-.asking {
-  display: flex; gap: 12px; align-items: center; justify-content: space-between;
-  border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px;
-}
-.asking button { flex: none; }
+.asking { border: 1px solid var(--accent); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; display: grid; gap: 8px; }
+.asking[hidden] { display: none; }
+.talk { border-top: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; }
+.turn { margin: 0; padding: 7px 11px; border-radius: 10px; border: 1px solid var(--line); max-width: 88%; justify-self: start; }
+.turn.speaker { justify-self: end; border-color: var(--accent); }
+.turn small { display: block; color: var(--muted); margin-top: 2px; }
+
 .suggestions { list-style: none; padding: 0; margin: 10px 0 12px; display: grid; gap: 6px; }
 .suggestions button { width: 100%; text-align: left; border-color: var(--line); color: var(--text); }

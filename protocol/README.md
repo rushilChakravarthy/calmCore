@@ -38,7 +38,9 @@ Keep them in step when adding a type.
 | `session.pause` | device → hub | `reason` | E.g. the headset's two-grip squeeze. A device can pause but never resume. |
 | `view.pose` | device → hub → console | `scene`, `head`, `left`, `right` (each `[x, y, z, qx, qy, qz, qw]` in world metres, hands may be null), `calm`, `fade`, `vr`. Heights adds `roof` and `objects` (`[x, y, z, held]` each); public speaking adds `count` (people) and `voice` (can it speak questions) | Sent about 20 times a second by the scenes. The hub passes it to every console unchanged and keeps none of it; the console's live view rebuilds the user's view from it. |
 | `intensity.request` | device → hub | `value` (0 to 1) | The headset asks for a level. Applied only while the console allows it (`headsetControl`) and not paused. |
-| `audience.state` | hub → device | `mood` (`friendly` \| `neutral` \| `bored` \| `tough`), `topic`, `question` (`{id, text}` or null) | Public speaking. A new `id` means someone asks a new question; null means it was answered. |
+| `audience.state` | hub → device | `mood` (`friendly` \| `neutral` \| `bored` \| `tough`), `topic`, `listen` (send the microphone's sound), `question` (`{id, turn, text, phase, audio, seat}` or null) | Public speaking. A new `id` means someone asks a new question, a new `turn` that the same person says something else; null means they sit down. `phase` is `asking`, `listening` or `judging`. `audio` is the path of a WAV file, null while it is being made, empty if there is none. |
+| `audience.said` | device → hub | `id`, `turn` | The line has been said to the end. |
+| (binary) | device → hub | 16-bit little-endian samples, 16 kHz, one channel | The microphone, only while `listen` is true, the session runs and `phase` isn't `asking`. |
 | `audience.applaud` | hub → device, console | none | Public speaking. The audience claps for a few seconds. |
 | `suds.report` | device → hub | `value` (0 to 10) | Distress rating. The hub logs it with the current intensity. |
 
@@ -48,7 +50,7 @@ These go between the hub and the web console on `/console`, never to devices.
 
 | Type | Direction | Payload | Notes |
 |---|---|---|---|
-| `console.state` | hub → console | `hubName`, `port`, `protocol`, `addresses`, `status` (label → text), `intensity`, `paused`, `headsetControl`, `suds` (newest first: `atMs`, `value`, `intensity`, `source`, `scene`, `mood`), `scene`, `audience` (as in `audience.state`), `ai` (`model`, `state`: `ready` \| `notRunning` \| `notDownloaded` \| null, `said`, `auto`, `writing`, `problem`), `tlsPort`, `devices` (list of `id`, `name`, `role`, `platform`, `rttMs`, `connectedForS`) | Sent on connect and after every change, at most about 20 times a second. |
+| `console.state` | hub → console | `hubName`, `port`, `protocol`, `addresses`, `status` (label → text), `intensity`, `paused`, `headsetControl`, `suds` (newest first: `atMs`, `value`, `intensity`, `source`, `scene`, `mood`), `scene`, `audience` (as in `audience.state`), `ai` (`model`, `state`: `ready` \| `notRunning` \| `notDownloaded` \| null, `said`, `auto`, `writing`, `problem`), `speech` (`state`: `ready` \| `missing` \| `downloading` \| `unsupported`, `progress`, `megabytes`, `listen`, `hearing`, `speaking`, `problem`), `conversations` (newest first: `id`, `turns` of `speaker`, `text`, `quality`: `yes` \| `partly` \| `no` \| null, `missing`), `tlsPort`, `devices` (list of `id`, `name`, `role`, `platform`, `rttMs`, `connectedForS`) | Sent on connect and after every change, at most about 20 times a second. |
 | `intensity.set` | console → hub | `value` (0 to 1) | The hub clamps it and sends `intensity.set` to every device. |
 | `console.pingAll` | console → hub | none | Same as the "Ping all" button. |
 | `session.pause`, `session.resume` | console → hub | none | Pause or resume for every device. |
@@ -57,7 +59,10 @@ These go between the hub and the web console on `/console`, never to devices.
 | `scene.set` | console → hub | `scene` | Switches scene. Intensity goes to 0 and headset control off. |
 | `audience.set` | console → hub | `mood`, `topic` and/or `said` | `said` is what the speaker has said so far. Only the AI model reads it; devices never get it. |
 | `audience.ask` | console → hub | `text` | Ignored while paused, with an empty room, or in another scene. |
-| `audience.answered` | console → hub | none | Ends the current question. |
+| `audience.answered` | console → hub | none | Moves on: ends the current question. |
+| `audience.answer` | console → hub | `text`, or nothing | The speaker's answer, typed. Without `text`: they have finished answering, don't wait for a silence. |
+| `audience.listen` | console → hub | `enabled` | Whether to use the speaker's microphone. |
+| `speech.install` | console → hub | none | Downloads the voices and the speech recognition. |
 | `audience.applaud` | console → hub | none | |
 | `audience.auto` | console → hub | `enabled` | The audience asks questions written by the AI model by itself, one at a time. Goes off on a scene change or if the model fails. |
 | `questions.suggest` | console → hub | `topic`, `said` | Asks the AI model for questions, without asking them. |

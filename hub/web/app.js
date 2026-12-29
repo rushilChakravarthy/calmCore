@@ -16,9 +16,10 @@
   };
   Object.assign(ui, {
     scenes: $('scenes'), liveLink: $('live-link'), levelTitle: $('level-title'), headsetControlText: $('headset-control-text'),
-    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'), askingText: $('asking-text'),
-    answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
+    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'),     answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
     suggestions: $('suggestions'), said: $('said'), suggest: $('suggest'), autoAsk: $('auto-ask'), aiState: $('ai-state'), aiHint: $('ai-hint'), readAloud: $('read-aloud'),
+    speechState: $('speech-state'), speechInstall: $('speech-install'), speechHint: $('speech-hint'), listen: $('listen'),
+    phase: $('phase'), answerForm: $('answer-form'), answer: $('answer'), answerDone: $('answer-done'), talks: $('talks'),
   });
   // What intensity 0..1 means in each scene. `max` is the same as in the
   // scene's own file.
@@ -35,10 +36,10 @@
     },
     speaking: {
       title: 'Audience size',
-      max: 60, // people
+      max: 500, // people
       text: (n) => (n === 0 ? 'Empty' : `${n} 👤`),
       control: 'Let the person in the headset change the audience (A = more, B = fewer)',
-      levels: [[0, 'Empty'], [1, '1 person'], [3, '3'], [8, '8'], [15, '15'], [30, '30'], [60, '60 · full']],
+      levels: [[0, 'Empty'], [1, '1 person'], [5, '5'], [15, '15'], [40, '40'], [100, '100'], [250, '250'], [500, '500 · full']],
     },
   };
   const READY_QUESTIONS = {
@@ -54,11 +55,13 @@
   let dragging = false;
   let receivedAt = 0;
   let shownScene = null; // the scene the page is laid out for
-  let shownQuestion; // id of the last question seen, to read each one once
+  let shownLine; // the last line seen, to play each one once
   let suggested = null; // questions the AI model wrote, or null for the ready ones
   let writing = false;
   let aiNote = ''; // what came of the last "Write questions"
   let spokenTimer = 0;
+  let stopLine = () => {};
+  const voice = import('./voice.js');
 
   const isOpen = () => socket && socket.readyState === WebSocket.OPEN;
 
@@ -150,8 +153,6 @@
     ui.askHint.textContent = canAsk ? 'Someone raises a hand, stands up and asks it.'
       : state.paused ? 'Resume the session to ask a question.' : 'Add at least one person to ask a question.';
     ui.asking.hidden = !question;
-    ui.answered.disabled = !isOpen();
-    ui.askingText.textContent = question ? question.text : '';
 
     const list = suggested || READY_QUESTIONS[mood];
     const key = JSON.stringify([list, canAsk]);
@@ -170,21 +171,78 @@
 
     renderAi(people);
 
-    // Read each new question once, as the person in the scene stands up.
-    const id = question ? question.id : null;
-    if (id !== shownQuestion) {
-      const first = shownQuestion === undefined; // the page just opened
-      shownQuestion = id;
-      clearTimeout(spokenTimer);
-      window.speechSynthesis?.cancel();
-      if (id && !first && ui.readAloud.checked) {
-        spokenTimer = setTimeout(() => speechSynthesis.speak(new SpeechSynthesisUtterance(question.text)), 3300);
+    renderTalks(question);
+    renderSpeech();
+
+    // Play each new line once, as the person in the scene is ready to speak.
+    const line = question ? `${question.id}.${question.turn}` : null;
+    const pending = question && question.audio === null; // sound still being made
+    if (line !== shownLine && !pending) {
+      const first = shownLine === undefined; // the page just opened
+      shownLine = line;
+      stopLine();
+      if (line && !first && ui.readAloud.checked) playLine(question);
+    }
+    if (state.paused) stopLine();
+  }
+
+  function playLine({ turn, audio, text, seat }) {
+    stopLine();
+    // Before the first line they raise a hand and stand up.
+    spokenTimer = setTimeout(async () => {
+      if (audio) {
+        const player = new Audio(audio);
+        stopLine = () => player.pause();
+        player.play();
+      } else {
+        stopLine = (await voice).speakInBrowser(text, seat % 2 === 0);
       }
-    }
-    if (state.paused) {
-      clearTimeout(spokenTimer);
-      window.speechSynthesis?.cancel();
-    }
+    }, turn === 1 ? 3300 : 0);
+    stopLine = () => clearTimeout(spokenTimer);
+  }
+
+  const PHASES = { asking: 'Audience speaking', listening: 'Waiting for the answer', judging: 'Thinking about the answer' };
+  const QUALITY = { yes: '✓ Answered', partly: '◐ Partly answered', no: '✗ Not answered' };
+
+  // The question being asked and the earlier ones, as conversations.
+  function renderTalks(question) {
+    ui.asking.hidden = !question;
+    ui.phase.hidden = !question;
+    if (question) ui.phase.textContent = state.speech.speaking && question.phase === 'listening' ? 'Hearing the answer' : PHASES[question.phase];
+    ui.answerDone.disabled = !question || question.phase !== 'listening';
+    ui.answerForm.querySelector('button').disabled = !question || question.phase === 'judging';
+    const key = JSON.stringify(state.conversations);
+    if (ui.talks.dataset.key === key) return;
+    ui.talks.dataset.key = key;
+    ui.talks.replaceChildren(...state.conversations.map((talk) => {
+      const box = el('div', 'talk');
+      box.append(...talk.turns.map((t) => {
+        const p = el('p', t.speaker ? 'turn speaker' : 'turn', t.text);
+        if (t.quality) p.append(el('small', '', QUALITY[t.quality] + (t.missing && t.quality !== 'yes' ? `. Missing: ${t.missing}` : '')));
+        return p;
+      }));
+      return box;
+    }));
+  }
+
+  function renderSpeech() {
+    const { speech } = state;
+    const ready = speech.state === 'ready';
+    const percent = Math.round(speech.progress * 100);
+    ui.speechState.textContent = speech.state === 'downloading' ? `Downloading ${percent}%`
+      : !ready ? { missing: 'Not downloaded', unsupported: 'Not on this computer' }[speech.state]
+      : !speech.listen ? 'Voices only' : speech.speaking ? 'Hearing speech' : speech.hearing ? 'Listening' : 'Ready';
+    ui.speechState.className = `pill ${ready ? 'on' : 'off'}`;
+    ui.speechInstall.hidden = speech.state !== 'missing';
+    ui.speechInstall.disabled = !isOpen();
+    ui.speechInstall.textContent = `Download voices and listening (${speech.megabytes} MB, once)`;
+    ui.listen.checked = speech.listen;
+    ui.listen.disabled = !isOpen() || !ready;
+    ui.speechHint.textContent = speech.problem ? speech.problem
+      : speech.state === 'unsupported' ? 'This needs a Mac with an Apple chip. The audience uses the browser\u2019s own voice, and you can type the answers.'
+      : speech.state === 'missing' ? 'Natural voices for the audience, and hearing what the speaker answers. Free, and it all stays on this Mac. Until then the browser\u2019s own voice is used, if it has one.'
+      : speech.state === 'downloading' ? 'You can go on working.'
+      : 'On the Quest, press Allow microphone before Enter VR. Speech is turned into text on this Mac, in English, and the sound isn\u2019t kept.';
   }
 
   function renderAi(people) {
@@ -199,16 +257,16 @@
     ui.autoAsk.checked = ai.auto;
     ui.autoAsk.disabled = !isOpen() || (!ai.auto && (!ready || !hasTopic));
 
-    ui.aiHint.textContent = ai.problem ? `The audience stopped asking. ${ai.problem}`
+    ui.aiHint.textContent = ai.problem ? ai.problem
       : ai.state === 'notRunning' ? 'Open the Ollama app on this Mac, or install it from ollama.com. Ready-made questions still work.'
       : ai.state === 'notDownloaded' ? `Run this once in Terminal: ollama pull ${ai.model}`
       : !hasTopic ? 'Type the topic of the talk first.'
       : ai.auto ? (paused ? 'Waiting: the session is paused.'
         : people === 0 ? 'Waiting: the room is empty.'
-        : audience.question ? 'Press Answered when the speaker has replied. The next question comes about 8 seconds later.'
-        : ai.writing ? 'Thinking of questions…' : 'Someone will ask a question soon.')
+        : audience.question ? 'The next question comes about 8 seconds after this one is done.'
+        : ai.writing ? 'Thinking of questions…' : state.speech.speaking ? 'Waiting until the speaker is quiet.' : 'Someone will ask a question soon.')
       : writing ? 'Writing questions. The first time takes longer, while the model loads.'
-      : aiNote || `${ai.model} runs on this Mac: free, offline, and nothing you type here leaves it. When the audience asks by itself, you don't see a question before it is asked.`;
+      : aiNote || `${ai.model} runs on this Mac: free, offline, and nothing leaves it. It writes questions, judges the answers and replies. When the audience asks by itself, you don't see a question before it is asked.`;
   }
 
   function ask(text) {
@@ -307,6 +365,14 @@
     ui.question.value = '';
   });
   ui.answered.addEventListener('click', () => send('audience.answered'));
+  ui.answerForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    if (ui.answer.value.trim()) send('audience.answer', { text: ui.answer.value });
+    ui.answer.value = '';
+  });
+  ui.answerDone.addEventListener('click', () => send('audience.answer'));
+  ui.speechInstall.addEventListener('click', () => send('speech.install'));
+  ui.listen.addEventListener('change', () => send('audience.listen', { enabled: ui.listen.checked }));
   ui.suggest.addEventListener('click', () => {
     writing = true;
     send('questions.suggest', { topic: ui.topic.value, said: ui.said.value });

@@ -19,6 +19,7 @@
       font-size: 18px; padding: 10px 22px; border-radius: 10px;
       background: #2e7d8c; color: #fff; border: none;
     }
+    #mic { font-size: 15px; padding: 10px 16px; border-radius: 10px; border: none; background: rgba(255, 255, 255, 0.9); color: #17262b; }
     #enter:disabled { background: #7a8b90; }
     #help {
       position: fixed; left: 16px; bottom: 16px; max-width: 520px; margin: 0;
@@ -31,7 +32,7 @@
     }
     .views button.on { background: #2e7d8c; color: #fff; }
     body.spectate .views { display: inline-flex; }
-    body.spectate #enter, body.spectate #help { display: none; }
+    body.spectate #enter, body.spectate #mic, body.spectate #help { display: none; }
     body.spectate #overlay { left: 10px; top: auto; bottom: 10px; right: 10px; }
     body.spectate #info { max-width: 100%; white-space: normal; }
   </style>
@@ -42,8 +43,9 @@
 <body>
   <div id="overlay">
     <button id="enter" type="button" disabled>Checking for VR…</button>
+    <button id="mic" type="button" disabled>Allow microphone</button>
     <span id="link" class="pill off">Connecting…</span>
-    <span id="info" class="pill">Empty room</span>
+    <span id="info" class="pill">Empty hall</span>
     <span class="views">
       <button type="button" data-view="eyes" class="on">Their eyes</button>
       <button type="button" data-view="behind">Behind them</button>
@@ -51,7 +53,7 @@
     </span>
   </div>
   <p id="help">Computer: drag to look, <b>W A S D</b> to walk around the stage.
-    Headset: press <b>Enter VR</b>. Left stick walks, right stick turns.
+    Headset: press <b>Allow microphone</b> so the audience can hear your answers, then <b>Enter VR</b>. Left stick walks, right stick turns.
     To pause at any time, squeeze <b>both grip buttons</b>.</p>
   <script type="module" src="speaking.js"></script>
 </body>

@@ -123,7 +123,7 @@
     <details>
       <summary>If something goes wrong</summary>
       <ul>
-        <li><b>Questions appear but aren't spoken:</b> the live view says when the headset has no voice. Tick <b>Read questions aloud on this Mac</b>.</li>
+        <li><b>Questions appear but aren't spoken:</b> Download the voices under <b>Voices and listening</b>, and tap the page on the Quest once before entering VR. You can also tick <b>Play the audience's voices on this Mac too</b>.</li>
         <li><b>Headset shows "Waiting for the therapist's console":</b> it lost the Mac for 6 seconds. Check the Wi-Fi and that the Terminal running the hub is still open.</li>
         <li><b>Live view says it's waiting for the headset:</b> the scene isn't open on the Quest. If the user is still in the other scene in VR, they see a calm room: pulling the trigger leaves VR, and the new scene opens by itself.</li>
       </ul>
@@ -178,8 +178,13 @@
       <input id="topic" type="text" maxlength="120" placeholder="For example: why our campus needs more trees">
       <p class="hint">Shown on the screen behind the speaker.</p>
 
+      <h3>Voices and listening <span id="speech-state" class="pill">Checking…</span></h3>
+      <button id="speech-install" type="button" hidden>Download</button>
+      <label class="check"><input id="listen" type="checkbox" disabled> Listen to the speaker through their microphone</label>
+      <p id="speech-hint" class="hint"></p>
+
       <h3>AI audience <span id="ai-state" class="pill">Checking…</span></h3>
-      <label for="said" class="hint">What the speaker has said so far (optional, helps the questions fit)</label>
+      <label for="said" class="hint">What the speaker has said so far (filled in while listening, or type it)</label>
       <textarea id="said" rows="3" maxlength="4000"></textarea>
       <div class="ai-actions">
         <button id="suggest" type="button" disabled>Write questions</button>
@@ -188,18 +193,29 @@
       <p id="ai-hint" class="hint"></p>
 
       <h3><label for="question">Question from the audience</label></h3>
-      <div id="asking" class="asking" hidden>
-        <span id="asking-text"></span>
-        <button id="answered" type="button" disabled>Answered</button>
-      </div>
       <form id="ask-form" class="ask">
         <input id="question" type="text" maxlength="300" placeholder="Type a question, or pick one below" autocomplete="off">
         <button type="submit" disabled>Ask</button>
       </form>
       <p id="ask-hint" class="hint">Someone raises a hand, stands up and asks it.</p>
       <ul id="suggestions" class="suggestions"></ul>
+      <label class="check"><input id="read-aloud" type="checkbox"> Play the audience's voices on this Mac too</label>
+    </section>
 
-      <label class="check"><input id="read-aloud" type="checkbox"> Read questions aloud on this Mac</label>
+    <section class="card" data-for="speaking" hidden>
+      <h2>Questions and answers <span id="phase" class="pill" hidden></span></h2>
+      <div id="asking" class="asking" hidden>
+        <form id="answer-form" class="ask">
+          <input id="answer" type="text" maxlength="2000" placeholder="Or type what they answered" autocomplete="off" aria-label="The speaker's answer">
+          <button type="submit">Send</button>
+        </form>
+        <div class="ai-actions">
+          <button id="answer-done" type="button" title="Don't wait for a silence">They've finished answering</button>
+          <button id="answered" type="button">Move on</button>
+        </div>
+      </div>
+      <p id="talk-hint" class="hint">Every question, what the speaker answered and what the audience made of it appears here. It is gone when the hub stops.</p>
+      <div id="talks"></div>
     </section>
 
     <section class="card">

@@ -47,6 +47,10 @@ export function createHubLink({ sceneName, isPresenting, onMessage = () => {} })
         hub.socket.send(JSON.stringify({ type, from: hub.deviceId || deviceName, ts: Date.now(), payload }));
       }
     },
+    // The microphone's sound goes as it is, not as a message.
+    sendSound(buffer) {
+      if (hub.connected && hub.socket.readyState === WebSocket.OPEN) hub.socket.send(buffer);
+    },
     alive: () => hub.connected && performance.now() - hub.lastHeard < 6000,
     wrongScene: () => hub.scene !== sceneName,
     // True while the user must see the calm room.

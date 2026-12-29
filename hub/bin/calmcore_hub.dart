@@ -11,7 +11,8 @@
 //
 // The public speaking audience's questions are written by a free AI model on
 // this Mac, if Ollama is running (see the README). Without it, questions are
-// typed or picked from a list.
+// typed or picked from a list. Voices and listening are downloaded from the
+// console.
 //
 // The VR scenes are served over HTTPS on port 8443, because the headset
 // browser only allows VR on https pages. The certificate is self-signed.
@@ -33,8 +34,8 @@ Future<void> main(List<String> args) async {
   }
 
   final tls = await _certificate();
-  final model = text('--model', QuestionWriter.defaultModel);
-  if (QuestionWriter.isCloudModel(model)) {
+  final model = text('--model', AudienceAi.defaultModel);
+  if (AudienceAi.isCloudModel(model)) {
     stderr.writeln(
       '$model runs on a server, not on this Mac, so notes about the session '
       'would leave it. Pick another model.',
@@ -47,7 +48,8 @@ Future<void> main(List<String> args) async {
     hubName: text('--name', 'CalmCore Mac'),
     webRoot: await _webRoot(),
     allowRemoteConsole: args.contains('--remote-console'),
-    questionWriter: QuestionWriter(model: model),
+    ai: AudienceAi(model: model),
+    speech: Speech(),
   );
   try {
     await hub.start();

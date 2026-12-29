@@ -9,9 +9,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'protocol.dart';
-import 'question_writer.dart';
+import 'audience_ai.dart';
+import 'audience_session.dart';
+import 'speech.dart';
 
 class ConnectedDevice {
   ConnectedDevice._(this.id, this._socket, this.connectedAt);
@@ -62,20 +65,33 @@ class HubServer {
     this.allowRemoteConsole = false,
     this.tls,
     this.tlsPort = kHubTlsPort,
-    this.questionWriter,
-    this.autoAskAfter = const Duration(seconds: 8),
-  });
+    AudienceAi? ai,
+    Speech? speech,
+    Duration autoAskAfter = const Duration(seconds: 8),
+    Duration answerQuiet = const Duration(milliseconds: 3500),
+  }) {
+    audience = AudienceSession(
+      ai: ai,
+      speech: speech,
+      autoAskAfter: autoAskAfter,
+      answerQuiet: answerQuiet,
+      isOpen: () => _scene == SceneName.speaking,
+      people: () => _scene == SceneName.speaking
+          ? (_intensity * kMaxAudience).round()
+          : 0,
+      isPaused: () => _paused,
+      changed: _broadcastAudience,
+      notify: _notify,
+    );
+  }
 
   /// Certificate for the HTTPS listener. The headset browser only allows
   /// VR (WebXR) on https pages, so the heights scene is opened over this.
   /// Null: no HTTPS.
   final SecurityContext? tls;
 
-  /// Writes audience questions with an AI model. Null: that part is off.
-  final QuestionWriter? questionWriter;
-
-  /// How long the room is quiet before the audience asks by itself.
-  final Duration autoAskAfter;
+  /// The public speaking scene's audience.
+  late final AudienceSession audience;
 
   /// Port for HTTPS and wss. Use 0 in tests.
   final int tlsPort;
@@ -148,10 +164,10 @@ class HubServer {
       https.listen(_handleRequest, onError: (Object _) {});
     }
     _pingTimer = Timer.periodic(pingEvery, (_) => pingAll());
-    if (questionWriter != null) {
-      unawaited(_checkModel());
+    if (audience.ai != null) {
+      unawaited(audience.checkModel());
       _modelTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-        if (_consoles.isNotEmpty) unawaited(_checkModel());
+        if (_consoles.isNotEmpty) unawaited(audience.checkModel());
       });
     }
     // Coalesce bursts of changes into at most ~20 console updates a second.
@@ -171,8 +187,7 @@ class HubServer {
     _pingTimer = null;
     _modelTimer?.cancel();
     _modelTimer = null;
-    _autoAsk = false;
-    _autoTimer?.cancel();
+    audience.stop();
     for (final device in _sockets.values.toList()) {
       await device._socket.close(WebSocketStatus.goingAway, 'hub stopping');
     }
@@ -236,167 +251,46 @@ class HubServer {
   }
 
   String _scene = SceneName.heights;
-  String _mood = 'friendly';
-  String _topic = '';
-  String _said = '';
-  ({int id, String text})? _question;
-  int _questionSeq = 0;
 
   /// The scene the therapist picked. Pages showing another one go calm and
   /// move to this one.
   String get scene => _scene;
-
-  /// The question an audience member is asking now, if any.
-  String? get question => _question?.text;
 
   /// Switches scene. The new one always starts at its lowest level.
   void setScene(String value) {
     if (_scene == value || !SceneName.all.contains(value)) return;
     _scene = value;
     _headsetControl = false;
-    setAutoAsk(false);
     // The scene goes first, so the old one is calm before the level changes.
     _broadcastSession('console');
+    audience.leaveScene();
     setIntensity(0);
   }
 
-  /// Changes how the audience behaves, the topic on the room's screen, and
-  /// the notes on what the speaker has [said], which only the AI model reads.
-  void setAudience({String? mood, String? topic, String? said}) {
-    final before = (_mood, _topic, _said);
-    if (mood != null && kAudienceMoods.contains(mood)) _mood = mood;
-    if (topic != null) _topic = _clip(topic, 120);
-    if (said != null) _said = _clip(said, 4000);
-    if (before != (_mood, _topic, _said)) _forgetWritten();
-    _broadcastAudience();
-    _planAutoAsk();
-  }
-
-  /// Has someone in the audience ask [text]. Ignored while paused, with an
-  /// empty room, or in another scene.
-  void askQuestion(String text) {
-    final clipped = _clip(text, 300);
-    if (clipped.isEmpty ||
-        _paused ||
-        _intensity == 0 ||
-        _scene != SceneName.speaking) {
-      return;
-    }
-    _question = (id: ++_questionSeq, text: clipped);
-    _asked.add(clipped);
-    if (_asked.length > 15) _asked.removeAt(0);
-    _broadcastAudience();
-    _planAutoAsk();
-  }
-
-  /// The user has answered: the person who asked sits down again.
-  void questionAnswered() {
-    if (_question == null) return;
-    _question = null;
-    _broadcastAudience();
-    _planAutoAsk();
-  }
-
-  ModelState? _modelState; // null until the first check
   Timer? _modelTimer;
-  bool _autoAsk = false;
-  String _autoProblem = '';
-  Timer? _autoTimer;
-  bool _autoWriting = false;
-  final _asked = <String>[]; // recent questions, so none comes twice
-  final _written = <String>[]; // by the model, waiting to be asked
-  int _writtenFor = 0; // goes up when what they were written for changes
 
-  /// True while the audience asks questions by itself.
-  bool get autoAsk => _autoAsk;
+  // The microphone being listened to. With two scenes open, the headset's.
+  ConnectedDevice? _mic;
+  int _micAtUs = 0;
 
-  /// Lets the audience ask its own questions, written by the AI model: one at
-  /// a time, [autoAskAfter] after the room is free. Off after every scene
-  /// change, and it waits while paused or with an empty room.
-  void setAutoAsk(bool value) {
-    if (value && (questionWriter == null || _scene != SceneName.speaking)) {
-      return;
-    }
-    _autoAsk = value;
-    _autoProblem = '';
-    _forgetWritten();
-    _planAutoAsk();
-    _notify();
-  }
+  /// True while sound arrives from a microphone.
+  bool get _hearing =>
+      _mic != null &&
+      _clock.elapsedMicroseconds - _micAtUs < Duration.microsecondsPerSecond;
 
-  void _forgetWritten() {
-    _written.clear();
-    _writtenFor++;
-  }
-
-  bool get _canAutoAsk =>
-      _autoAsk &&
-      !_paused &&
-      _intensity > 0 &&
-      _question == null &&
-      _topic.isNotEmpty;
-
-  /// Restarts the wait for the next question, or drops it if none may come.
-  void _planAutoAsk() {
-    _autoTimer?.cancel();
-    if (_canAutoAsk) {
-      _autoTimer = Timer(autoAskAfter, () => unawaited(_autoAskNext()));
-    }
-  }
-
-  Future<void> _autoAskNext() async {
-    if (_autoWriting) return; // that call plans the next one when it ends
-    if (_written.isEmpty) {
-      final writtenFor = _writtenFor;
-      _autoWriting = true;
+  void _handleSound(ConnectedDevice device, List<int> bytes) {
+    if (device != _mic) {
+      if (_hearing && device.role != Role.quest) return;
+      _mic = device;
       _notify();
-      try {
-        final questions = await questionWriter!.write(
-          topic: _topic,
-          said: _said,
-          mood: _mood,
-          asked: List.of(_asked),
-        );
-        if (writtenFor == _writtenFor) {
-          _written.addAll(questions.where((q) => !_asked.contains(q)));
-        }
-      } on QuestionWriterException catch (e) {
-        if (writtenFor == _writtenFor) {
-          _autoAsk = false;
-          _autoProblem = e.message;
-        }
-      } finally {
-        _autoWriting = false;
-        _notify();
-      }
     }
-    // Much can have changed while the model was writing.
-    if (_canAutoAsk && _written.isNotEmpty) {
-      askQuestion(_written.removeAt(0));
-    } else {
-      _planAutoAsk();
-    }
+    _micAtUs = _clock.elapsedMicroseconds;
+    audience.sound(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
   }
-
-  Future<void> _checkModel() async {
-    final now = await questionWriter!.check();
-    if (now == _modelState || !isRunning) return;
-    _modelState = now;
-    _notify();
-  }
-
-  Map<String, dynamic> _audience() => {
-    'mood': _mood,
-    'topic': _topic,
-    'question': switch (_question) {
-      (:final id, :final text) => {'id': id, 'text': text},
-      null => null,
-    },
-  };
 
   void _broadcastAudience() {
     for (final device in devices) {
-      _send(device, MsgType.audienceState, _audience());
+      _send(device, MsgType.audienceState, audience.toDevice());
     }
     _notify();
   }
@@ -410,19 +304,16 @@ class HubServer {
   }
 
   Future<void> _suggestQuestions(WebSocket console, Message msg) async {
-    final writer = questionWriter;
-    if (writer == null) return;
+    if (audience.ai == null) return;
     Map<String, dynamic> reply;
     try {
       reply = {
-        'questions': await writer.write(
-          topic: _clip(_string(msg.payload['topic'], ''), 300),
-          said: _clip(_string(msg.payload['said'], ''), 4000),
-          mood: _mood,
-          asked: List.of(_asked),
+        'questions': await audience.suggest(
+          topic: _string(msg.payload['topic'], ''),
+          said: _string(msg.payload['said'], ''),
         ),
       };
-    } on QuestionWriterException catch (e) {
+    } on AudienceAiException catch (e) {
       reply = {'error': e.message};
     }
     try {
@@ -432,11 +323,6 @@ class HubServer {
     } on StateError {
       _consoles.remove(console);
     }
-  }
-
-  static String _clip(String text, int max) {
-    final line = text.trim();
-    return line.length > max ? line.substring(0, max) : line;
   }
 
   final _suds = <SudsEntry>[];
@@ -453,7 +339,7 @@ class HubServer {
     if (_paused == value) return;
     _paused = value;
     _broadcastSession(by);
-    _planAutoAsk();
+    audience.pauseChanged();
   }
 
   /// Records a distress rating (clamped to 0..10, whole numbers).
@@ -465,7 +351,7 @@ class HubServer {
         intensity: _intensity,
         source: source,
         scene: _scene,
-        mood: _scene == SceneName.speaking ? _mood : null,
+        mood: _scene == SceneName.speaking ? audience.mood : null,
       ),
     );
     if (_suds.length > 500) _suds.removeAt(0);
@@ -478,8 +364,7 @@ class HubServer {
     for (final device in devices) {
       _send(device, MsgType.intensitySet, {'value': _intensity});
     }
-    if (_intensity == 0) questionAnswered(); // nobody left to ask it
-    _planAutoAsk();
+    audience.sizeChanged();
     _notify();
   }
 
@@ -500,6 +385,21 @@ class HubServer {
       }
       final socket = await WebSocketTransformer.upgrade(request);
       _acceptConsole(socket);
+      return;
+    }
+    if (path.startsWith('/speech/')) {
+      final clip = audience.clip(path.substring('/speech/'.length));
+      final response = request.response;
+      if (clip == null) {
+        response.statusCode = HttpStatus.notFound;
+      } else {
+        response.headers
+          ..set(HttpHeaders.contentTypeHeader, 'audio/wav')
+          ..set(HttpHeaders.cacheControlHeader, 'no-store')
+          ..contentLength = clip.length;
+        response.add(clip);
+      }
+      await response.close();
       return;
     }
     if (path == '/models/list') {
@@ -597,6 +497,10 @@ class HubServer {
         'speaking.html',
         'speaking.js',
         'audience.js',
+        'crowd.js',
+        'hall.js',
+        'voice.js',
+        'mic-worklet.js',
         'shared.js',
         'style.css',
       }.contains(rel) ||
@@ -679,17 +583,24 @@ class HubServer {
         final mood = msg.payload['mood'];
         final topic = msg.payload['topic'];
         final said = msg.payload['said'];
-        setAudience(
+        audience.set(
           mood: mood is String ? mood : null,
           topic: topic is String ? topic : null,
           said: said is String ? said : null,
         );
       case MsgType.audienceAuto:
-        setAutoAsk(msg.payload['enabled'] == true);
+        audience.setAutoAsk(msg.payload['enabled'] == true);
+      case MsgType.audienceListen:
+        audience.setListen(msg.payload['enabled'] == true);
       case MsgType.audienceAsk:
-        askQuestion(_string(msg.payload['text'], ''));
+        audience.ask(_string(msg.payload['text'], ''));
+      case MsgType.audienceAnswer:
+        final text = _string(msg.payload['text'], '');
+        text.isEmpty ? audience.answerDone() : audience.answer(text);
       case MsgType.audienceAnswered:
-        questionAnswered();
+        audience.finish();
+      case MsgType.speechInstall:
+        unawaited(audience.installSpeech());
       case MsgType.audienceApplaud:
         _applaud();
       case MsgType.questionsSuggest:
@@ -709,15 +620,10 @@ class HubServer {
     'paused': _paused,
     'headsetControl': _headsetControl,
     'scene': _scene,
-    'audience': _audience(),
-    'ai': {
-      'model': questionWriter?.model,
-      'state': _modelState?.name,
-      'said': _said,
-      'auto': _autoAsk,
-      'writing': _autoWriting,
-      'problem': _autoProblem,
-    },
+    'audience': audience.toDevice(),
+    'ai': audience.aiState(),
+    'speech': {...audience.speechState(), 'hearing': _hearing},
+    'conversations': audience.conversations(),
     'suds': [
       for (final e in _suds.reversed.take(50))
         {
@@ -780,7 +686,9 @@ class HubServer {
     );
     _sockets[device.id] = device;
     socket.listen(
-      (raw) => _handleMessage(device, Message.tryDecode(raw)),
+      (raw) => raw is List<int>
+          ? _handleSound(device, raw)
+          : _handleMessage(device, Message.tryDecode(raw)),
       onDone: () => _remove(device),
       onError: (Object _) => _remove(device),
       cancelOnError: true,
@@ -804,7 +712,7 @@ class HubServer {
           'paused': _paused,
           'headsetControl': _headsetControl,
           'scene': _scene,
-          'audience': _audience(),
+          'audience': audience.toDevice(),
         });
         _notify();
         pingAll();
@@ -821,6 +729,8 @@ class HubServer {
         _relayToConsoles(
           Message(MsgType.viewPose, device.id, payload: msg.payload).encode(),
         );
+      case MsgType.audienceSaid:
+        audience.lineSaid(msg.payload['id'], msg.payload['turn']);
       case MsgType.intensityRequest:
         // The headset may pick a height only while the console allows it,
         // and never while paused.

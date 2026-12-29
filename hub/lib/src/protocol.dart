@@ -46,7 +46,11 @@ abstract final class MsgType {
   static const audienceAnswered = 'audience.answered'; // console -> hub
   static const audienceApplaud =
       'audience.applaud'; // console -> hub -> device, console
+  static const audienceSaid = 'audience.said'; // device -> hub
+  static const audienceAnswer = 'audience.answer'; // console -> hub
+  static const audienceListen = 'audience.listen'; // console -> hub
   static const audienceAuto = 'audience.auto'; // console -> hub
+  static const speechInstall = 'speech.install'; // console -> hub
   static const questionsSuggest = 'questions.suggest'; // console -> hub
   static const questionsSuggested = 'questions.suggested'; // hub -> console
 }
@@ -57,6 +61,13 @@ abstract final class SceneName {
   static const speaking = 'speaking';
   static const all = {heights, speaking};
 }
+
+/// People in the public speaking hall at intensity 1.
+const int kMaxAudience = 500;
+
+/// The people at the front are drawn in full and can stand up and ask. The
+/// scene seats a woman, a man, a woman and so on, so the voice always fits.
+const int kAskers = 44;
 
 /// How the audience behaves in the public speaking scene.
 const Set<String> kAudienceMoods = {'friendly', 'neutral', 'bored', 'tough'};

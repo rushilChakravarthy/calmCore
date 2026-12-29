@@ -2,6 +2,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:calmcore_hub/calmcore_hub.dart';
 import 'package:test/test.dart';
@@ -373,34 +375,34 @@ void main() {
 
     test('questions need an audience and a running session', () async {
       hub.setIntensity(0.5);
-      hub.askQuestion('In the heights scene?');
-      expect(hub.question, isNull);
+      hub.audience.ask('In the heights scene?');
+      expect(hub.audience.question, isNull);
       hub.setScene(SceneName.speaking);
-      hub.askQuestion('To an empty room?');
-      expect(hub.question, isNull);
+      hub.audience.ask('To an empty room?');
+      expect(hub.audience.question, isNull);
       hub.setIntensity(0.25);
       hub.setPaused(true);
-      hub.askQuestion('While paused?');
-      expect(hub.question, isNull);
+      hub.audience.ask('While paused?');
+      expect(hub.audience.question, isNull);
       hub.setPaused(false);
 
       final (ws, seen) = await rawDevice(hub);
-      hub.setAudience(mood: 'tough', topic: ' Trees ');
-      hub.askQuestion('  Why trees?  ');
+      hub.audience.set(mood: 'tough', topic: ' Trees ');
+      hub.audience.ask('  Why trees?  ');
       await waitFor(() => seen.any((m) => m.payload['question'] != null));
       final state = seen.last.payload;
       expect(state['mood'], 'tough');
       expect(state['topic'], 'Trees');
       expect((state['question'] as Map)['text'], 'Why trees?');
 
-      hub.setAudience(mood: 'furious'); // unknown: unchanged
+      hub.audience.set(mood: 'furious'); // unknown: unchanged
       hub.reportSuds(4);
       expect(hub.sudsLog.last.mood, 'tough');
       expect(hub.sudsLog.last.scene, SceneName.speaking);
 
       // Emptying the room ends the question.
       hub.setIntensity(0);
-      expect(hub.question, isNull);
+      expect(hub.audience.question, isNull);
       await ws.close();
     });
   });
@@ -440,8 +442,8 @@ void main() {
     });
     tearDown(() => ollama.close(force: true));
 
-    QuestionWriter writer() =>
-        QuestionWriter(server: Uri.parse('http://127.0.0.1:${ollama.port}'));
+    AudienceAi writer() =>
+        AudienceAi(server: Uri.parse('http://127.0.0.1:${ollama.port}'));
 
     Map<String, dynamic> message(String text) => {
       'message': {'role': 'assistant', 'content': text},
@@ -452,7 +454,7 @@ void main() {
     Future<HubServer> startHub() async {
       final hub = HubServer(
         port: 0,
-        questionWriter: writer(),
+        ai: writer(),
         autoAskAfter: const Duration(milliseconds: 40),
       );
       await hub.start();
@@ -493,36 +495,40 @@ void main() {
       final hub = await startHub();
       const wait = Duration(milliseconds: 150);
 
-      hub.setAutoAsk(true);
-      expect(hub.autoAsk, isFalse, reason: 'only in the speaking scene');
+      hub.audience.setAutoAsk(true);
+      expect(
+        hub.audience.autoAsk,
+        isFalse,
+        reason: 'only in the speaking scene',
+      );
       hub
         ..setScene(SceneName.speaking)
-        ..setAudience(topic: 'Trees')
-        ..setAutoAsk(true);
+        ..audience.set(topic: 'Trees')
+        ..audience.setAutoAsk(true);
       await Future<void>.delayed(wait);
-      expect(hub.question, isNull, reason: 'the room is empty');
+      expect(hub.audience.question, isNull, reason: 'the room is empty');
 
       hub.setIntensity(0.5);
-      await waitFor(() => hub.question == 'One?');
+      await waitFor(() => hub.audience.question == 'One?');
       await Future<void>.delayed(wait);
-      expect(hub.question, 'One?', reason: 'waits for the answer');
+      expect(hub.audience.question, 'One?', reason: 'waits for the answer');
 
       hub
         ..setPaused(true)
-        ..questionAnswered();
+        ..audience.finish();
       await Future<void>.delayed(wait);
-      expect(hub.question, isNull, reason: 'paused');
+      expect(hub.audience.question, isNull, reason: 'paused');
       hub.setPaused(false);
-      await waitFor(() => hub.question == 'Two?');
+      await waitFor(() => hub.audience.question == 'Two?');
       expect(calls, 1);
 
       answer = message('{"questions": ["Two?", "Three?"]}');
-      hub.questionAnswered();
-      await waitFor(() => hub.question == 'Three?');
+      hub.audience.finish();
+      await waitFor(() => hub.audience.question == 'Three?');
       expect(jsonEncode(asked['messages']), contains('Two?'));
 
       hub.setScene(SceneName.heights);
-      expect(hub.autoAsk, isFalse);
+      expect(hub.audience.autoAsk, isFalse);
     });
 
     test('questions written before a change are dropped', () async {
@@ -530,15 +536,15 @@ void main() {
       final hub = await startHub();
       hub
         ..setScene(SceneName.speaking)
-        ..setAudience(topic: 'Trees')
+        ..audience.set(topic: 'Trees')
         ..setIntensity(0.5)
-        ..setAutoAsk(true);
-      await waitFor(() => hub.question == 'Old one?');
+        ..audience.setAutoAsk(true);
+      await waitFor(() => hub.audience.question == 'Old one?');
       answer = message('{"questions": ["New?"]}');
       hub
-        ..setAudience(topic: 'Rivers')
-        ..questionAnswered();
-      await waitFor(() => hub.question == 'New?');
+        ..audience.set(topic: 'Rivers')
+        ..audience.finish();
+      await waitFor(() => hub.audience.question == 'New?');
     });
 
     test('it stops asking and says why when the model fails', () async {
@@ -546,15 +552,15 @@ void main() {
       final hub = await startHub();
       hub
         ..setScene(SceneName.speaking)
-        ..setAudience(topic: 'Trees')
+        ..audience.set(topic: 'Trees')
         ..setIntensity(0.5)
-        ..setAutoAsk(true);
-      await waitFor(() => !hub.autoAsk);
+        ..audience.setAutoAsk(true);
+      await waitFor(() => !hub.audience.autoAsk);
       expect(
         (hub.consoleState()['ai'] as Map)['problem'],
         contains('error (500)'),
       );
-      expect(hub.question, isNull);
+      expect(hub.audience.question, isNull);
     });
 
     test('failures become a sentence for the therapist', () async {
@@ -562,7 +568,7 @@ void main() {
       Future<void> fails(String words) => expectLater(
         model.write(topic: 'x'),
         throwsA(
-          isA<QuestionWriterException>().having(
+          isA<AudienceAiException>().having(
             (e) => e.message,
             'message',
             contains(words),
@@ -586,4 +592,248 @@ void main() {
       expect(await model.check(), ModelState.notRunning);
     });
   });
+
+  group('question round', () {
+    late HttpServer ollama;
+    late HubServer hub;
+    late FakeSpeech speech;
+    final verdicts = <Map<String, Object>>[];
+    late Map<String, dynamic> asked;
+
+    Map<String, Object> verdict(String answers, {bool support = false}) => {
+      'heard': 'x',
+      'answers': answers,
+      'support': support,
+      'missing': 'who waters them',
+      'thanks': 'Good to know.',
+      'pushback': 'But who waters them?',
+    };
+
+    setUp(() async {
+      verdicts.clear();
+      ollama = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      ollama.listen((request) async {
+        if (request.uri.path != '/api/chat') {
+          await request.response.close();
+          return;
+        }
+        asked = jsonDecode(await utf8.decodeStream(request));
+        request.response.write(
+          jsonEncode({
+            'message': {
+              'content': jsonEncode(
+                verdicts.isEmpty ? {} : verdicts.removeAt(0),
+              ),
+            },
+          }),
+        );
+        await request.response.close();
+      });
+      speech = FakeSpeech();
+      hub = HubServer(
+        port: 0,
+        ai: AudienceAi(server: Uri.parse('http://127.0.0.1:${ollama.port}')),
+        speech: speech,
+        autoAskAfter: const Duration(milliseconds: 40),
+        answerQuiet: const Duration(seconds: 1),
+      );
+      await hub.start();
+      hub.setScene(SceneName.speaking);
+      hub.audience.set(topic: 'Trees', mood: 'neutral');
+      hub.setIntensity(0.5);
+    });
+    tearDown(() async {
+      await hub.dispose();
+      await ollama.close(force: true);
+    });
+
+    Map<String, dynamic> question() =>
+        hub.audience.toDevice()['question'] as Map<String, dynamic>;
+
+    /// The headset plays the line now being said.
+    Future<void> lineSaid() async {
+      await waitFor(() => question()['audio'] != null);
+      hub.audience.lineSaid(question()['id'], question()['turn']);
+    }
+
+    List<dynamic> turns() =>
+        hub.audience.conversations().first['turns'] as List<dynamic>;
+
+    test('a weak answer is challenged, a good one accepted', () async {
+      verdicts.addAll([verdict('no'), verdict('yes', support: true)]);
+      hub.audience.ask('Who looks after the trees?');
+      expect(question()['phase'], 'asking');
+      await lineSaid();
+      expect(question()['phase'], 'listening');
+
+      speech.words.add('Trees are nice');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(2));
+      await waitFor(() => hub.audience.question == 'But who waters them?');
+      expect(question()['turn'], 3);
+      expect(turns()[1], {
+        'speaker': true,
+        'text': 'Trees are nice',
+        'quality': 'no',
+        'missing': 'who waters them',
+      });
+
+      await lineSaid();
+      speech.words.add('The gardeners do');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(2));
+      await waitFor(() => hub.audience.question == 'Good to know.');
+      final prompt = jsonEncode(asked['messages']);
+      expect(prompt, contains('Speaker: Trees are nice'));
+      expect(prompt, contains('You: But who waters them?'));
+
+      await lineSaid();
+      expect(hub.audience.question, isNull, reason: 'they sit down');
+      expect(turns(), hasLength(5));
+    });
+
+    test('nobody pushes back more than twice', () async {
+      verdicts.addAll([for (var i = 0; i < 3; i++) verdict('no')]);
+      hub.audience.ask('Who?');
+      for (var i = 0; i < 3; i++) {
+        await lineSaid();
+        hub.audience.answer('Hm');
+        await waitFor(() => question()['phase'] == 'asking');
+      }
+      expect(hub.audience.question, contains("leave it there"));
+      await lineSaid();
+      expect(hub.audience.question, isNull);
+    });
+
+    test('a pause for breath is not the end of an answer', () async {
+      verdicts.add(verdict('yes'));
+      hub.audience.ask('Who?');
+      await lineSaid();
+      speech.words.addAll(['The gardeners', 'every morning']);
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(0.9));
+      await waitFor(() => turns().length == 2);
+      hub.audience.sound(tone(1));
+      expect(question()['phase'], 'listening');
+      hub.audience.sound(silence(2));
+      await waitFor(() => hub.audience.question == 'Good to know.');
+      expect(turns()[1]['text'], 'The gardeners every morning');
+    });
+
+    test('nothing is heard while paused or while the audience talks', () async {
+      speech.words.addAll(['a', 'b']);
+      hub.audience.ask('Who?');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(2));
+      await lineSaid();
+      hub.setPaused(true);
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(2));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(speech.words, hasLength(2));
+      expect(turns(), hasLength(1));
+    });
+
+    test('what is said in the talk becomes the notes', () async {
+      speech.words.add('We lost forty trees.');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(1));
+      await waitFor(
+        () => hub.audience.aiState()['said'] == 'We lost forty trees.',
+      );
+      hub.audience.setListen(false);
+      speech.words.add('Not this');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(1));
+      expect(speech.words, ['Not this']);
+    });
+
+    test('the voice is served, and sound comes in from the headset', () async {
+      final ws = await WebSocket.connect('ws://127.0.0.1:${hub.boundPort}/ws');
+      ws.listen((_) {});
+      ws.add(Message(MsgType.hello, 'q', payload: {'role': 'quest'}).encode());
+      await waitFor(() => hub.devices.isNotEmpty);
+      hub.audience.ask('Who?');
+      await waitFor(() => question()['audio'] != null);
+      final client = HttpClient();
+      final response = await (await client.getUrl(
+        Uri.parse('http://127.0.0.1:${hub.boundPort}${question()['audio']}'),
+      )).close();
+      expect(response.headers.contentType?.mimeType, 'audio/wav');
+      expect(await response.expand((b) => b).length, greaterThan(44));
+      client.close();
+      ws.add(
+        Message(
+          MsgType.audienceSaid,
+          'q',
+          payload: {'id': question()['id'], 'turn': question()['turn']},
+        ).encode(),
+      );
+      await waitFor(() => question()['phase'] == 'listening');
+      speech.words.add('Me');
+      ws.add(tone(1));
+      ws.add(silence(1));
+      await waitFor(() => turns().length == 2);
+      expect((hub.consoleState()['speech'] as Map)['hearing'], isTrue);
+      await ws.close();
+    });
+
+    test('without voices the question still goes round', () async {
+      speech.ready = false;
+      hub.audience.ask('Who?');
+      expect(question()['audio'], '');
+      await lineSaid();
+      verdicts.add(verdict('yes'));
+      hub.audience.answer('The gardeners');
+      await waitFor(() => hub.audience.question == 'Good to know.');
+    });
+  });
+
+  test('voices come out equally loud', () {
+    double level(Uint8List wav) {
+      final data = ByteData.sublistView(wav, 44);
+      var sum = 0.0;
+      for (var i = 0; i < data.lengthInBytes; i += 2) {
+        sum += pow(data.getInt16(i, Endian.little), 2);
+      }
+      return sqrt(sum / (data.lengthInBytes / 2));
+    }
+
+    for (final volume in [0.05, 0.3]) {
+      final samples = Int16List.sublistView(tone(1, volume: volume));
+      final even = evenLoudness(wavFile(samples, kMicRate));
+      expect(even.length, const Duration(seconds: 1));
+      expect(level(even.wav), closeTo(32768 * 0.09, 40));
+    }
+  });
 }
+
+/// Speaks silence, and hears the [words] put there by the test.
+class FakeSpeech extends Speech {
+  FakeSpeech() : super(folder: Directory('/nonexistent'));
+
+  bool ready = true;
+  final words = <String>[];
+
+  @override
+  SpeechState get state => ready ? SpeechState.ready : SpeechState.missing;
+
+  @override
+  Future<({Uint8List wav, Duration length})> say(
+    String text,
+    Voice voice,
+  ) async => (wav: wavFile(Int16List(100), 24000), length: Duration.zero);
+
+  @override
+  Future<String> hear(Int16List samples) async => words.removeAt(0);
+}
+
+Uint8List tone(double seconds, {double volume = 0.2}) {
+  final n = (seconds * kMicRate).round();
+  return Int16List.fromList([
+    for (var i = 0; i < n; i++) (sin(i * 0.08) * volume * 32767).round(),
+  ]).buffer.asUint8List();
+}
+
+Uint8List silence(double seconds) =>
+    Uint8List((seconds * kMicRate).round() * 2);

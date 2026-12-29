@@ -1,6 +1,7 @@
-// The audience of the public speaking scene: up to 60 seated people who
+// The front of the audience in the public speaking scene: seated people who
 // breathe, blink, look at the speaker, nod, get bored, raise a hand, stand up
-// to ask a question and clap.
+// to ask a question into a microphone and clap. The hundreds behind them are
+// in crowd.js.
 //
 // Everyone is drawn with instancing (one draw call per body part, however
 // many people there are), so a full room stays light enough for the Quest.
@@ -26,6 +27,7 @@ const ARMS = {
   chin: [[0.17, 0.3, 0.2], [0.04, 0.55, 0.14]],
   raised: [[0.27, 0.7, 0.03], [0.23, 0.95, 0.04]],
   side: [[0.26, 0.21, -0.02], [0.23, -0.02, 0.08]],
+  mic: [[0.25, 0.26, 0.1], [0.055, 0.47, 0.17]],
   clap: [[0.24, 0.27, 0.13], [0.03, 0.36, 0.3]],
 };
 const SHOULDER = [0.17, 0.45, 0];
@@ -40,11 +42,11 @@ const HABITS = {
 const SMILE = { friendly: 1, neutral: 0.2, bored: 0.05, tough: -0.7 };
 const ARMS_CROSSED = { friendly: 0.05, neutral: 0.2, bored: 0.3, tough: 0.8 };
 
-const SKIN = [0xf0cdb0, 0xe2b48f, 0xc98f66, 0xb47a50, 0x95603c, 0x6f4329, 0x4d2e1d];
-const HAIR = [0x17120f, 0x1f1713, 0x2b1d14, 0x3c2718, 0x59391f, 0x8a8580, 0x9c7440];
-const TOPS = [0x35506b, 0x7b2f35, 0x4a5d3a, 0xc9c2b4, 0x2d2f36, 0x8a6f9b, 0xb5763b, 0x5f8f96, 0xd8d8dc, 0x3b3f63, 0xa8545a, 0x708a5a];
-const TROUSERS = [0x23262e, 0x2c3a52, 0x4a4238, 0x3a3a3c, 0x6b6355];
-const SCARVES = [0x3d5a73, 0x7d3f4f, 0x2e2e34, 0x9c8a6a, 0x4d7265];
+export const SKIN = [0xf0cdb0, 0xe2b48f, 0xc98f66, 0xb47a50, 0x95603c, 0x6f4329, 0x4d2e1d];
+export const HAIR = [0x17120f, 0x1f1713, 0x2b1d14, 0x3c2718, 0x59391f, 0x8a8580, 0x9c7440];
+export const TOPS = [0x2f4256, 0x5c2f33, 0x3f4a37, 0xb0aa9e, 0x26272c, 0x574a5e, 0x7a5a3c, 0x4a6468, 0xb9b9bd, 0x2f3248, 0x74474a, 0x56604c, 0x1c1d21, 0x3b3d44];
+export const TROUSERS = [0x23262e, 0x2c3a52, 0x4a4238, 0x3a3a3c, 0x6b6355];
+export const SCARVES = [0x3d5a73, 0x7d3f4f, 0x2e2e34, 0x9c8a6a, 0x4d7265];
 
 // ------------------------------------------------------------ body shapes --
 
@@ -56,22 +58,22 @@ function ellipsoid(rx, ry, rz, x = 0, y = 0, z = 0, ws = 16, hs = 12) {
 // later. It narrows towards the far end (+y).
 function limbGeometry() {
   return mergeGeometries([
-    new THREE.CylinderGeometry(0.75, 1, 1, 12, 1, true).toNonIndexed(),
-    ellipsoid(0.75, 0.08, 0.75, 0, 0.5, 0, 12, 6),
-    ellipsoid(1, 0.1, 1, 0, -0.5, 0, 12, 6),
+    new THREE.CylinderGeometry(0.75, 1, 1, 9, 1, true).toNonIndexed(),
+    ellipsoid(0.75, 0.08, 0.75, 0, 0.5, 0, 9, 4),
+    ellipsoid(1, 0.1, 1, 0, -0.5, 0, 9, 4),
   ]);
 }
 
 function torsoGeometry() {
   const profile = [[0.001, -0.04], [0.15, -0.03], [0.172, 0.04], [0.16, 0.16], [0.172, 0.3], [0.182, 0.38], [0.165, 0.45], [0.1, 0.5], [0.055, 0.53]];
   const curve = new THREE.SplineCurve(profile.map(([r, y]) => new THREE.Vector2(r, y)));
-  return new THREE.LatheGeometry(curve.getPoints(20), 20).scale(1.08, 1, 0.66).toNonIndexed();
+  return new THREE.LatheGeometry(curve.getPoints(12), 14).scale(1.08, 1, 0.66).toNonIndexed();
 }
 
 const EYE = { x: 0.03, y: 0.012, z: 0.079 };
 
 function headGeometry() {
-  const skull = new THREE.SphereGeometry(1, 28, 22);
+  const skull = new THREE.SphereGeometry(1, 20, 16);
   const p = skull.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const y = p.getY(i);
@@ -116,7 +118,7 @@ function mouthGeometry() {
 }
 
 function hairGeometries() {
-  const cap = (grow, theta, tilt) => new THREE.SphereGeometry(1, 24, 14, 0, Math.PI * 2, 0, theta)
+  const cap = (grow, theta, tilt) => new THREE.SphereGeometry(1, 18, 9, 0, Math.PI * 2, 0, theta)
     .rotateX(-tilt).scale(0.08 * grow, 0.115 * grow, 0.096 * grow).toNonIndexed();
   return [
     mergeGeometries([cap(1.07, 1.62, 0.5)]), // short
@@ -174,12 +176,17 @@ export function createAudience({ seats, rand }) {
     mouth: part(mouthGeometry(), flippable),
     glasses: part(glassesGeometry(), std(0x1b1b1e, 0.35)),
     shoes: part(ellipsoid(0.045, 0.04, 0.115, 0, 0, 0, 10, 8), std(0x1d1a19, 0.5), 2),
+    mic: part(mergeGeometries([
+      new THREE.CylinderGeometry(0.012, 0.009, 0.14, 8).translate(0, -0.03, 0).toNonIndexed(),
+      ellipsoid(0.022, 0.026, 0.022, 0, 0.055, 0, 10, 8),
+    ]), std(0x17181a, 0.4)),
     phone: part(box(0.07, 0.14, 0.008, 0, 0, 0), new THREE.MeshStandardMaterial({ color: 0x15171a, emissive: 0x33506e, roughness: 0.2 })),
   };
   const hair = hairGeometries().map((g) => part(g, std(0xffffff, 0.85)));
 
   const people = seats.map((seat, i) => {
-    const style = pick([0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, HEADSCARF]);
+    // A woman, a man, a woman...: the hub picks the voice by the same rule.
+    const style = pick(i % 2 ? [0, 0, 1] : [2, 2, 3, 3, 3, 4, HEADSCARF]);
     const crossed = rand();
     const base = new THREE.Matrix4().makeRotationY(seat.yaw).setPosition(seat.x, seat.y, seat.z);
     return {
@@ -192,7 +199,6 @@ export function createAudience({ seats, rand }) {
       trousers: new THREE.Color(pick(TROUSERS)),
       glasses: rand() < 0.25,
       phase: rand() * 100,
-      voice: { pitch: 0.75 + rand() * 0.6, pick: rand() },
       knees: 0.09 + rand() * 0.05,
       // What they're doing, and where each moving part is right now.
       doing: 'watch', until: rand() * 4, side: 1, awayYaw: 0,
@@ -201,7 +207,7 @@ export function createAudience({ seats, rand }) {
     };
   });
 
-  const state = { count: 0, mood: 'friendly', question: null, askedAt: 0, asker: null, applauseUntil: 0, speaking: false };
+  const state = { count: 0, mood: 'friendly', question: null, askedAt: 0, asker: null, applauseUntil: 0, voice: 0, listening: false };
   let clock = 0; // seconds
 
   function setCount(n) {
@@ -227,20 +233,20 @@ export function createAudience({ seats, rand }) {
     if (state.asker && state.asker.i >= state.count) state.asker = null;
   }
 
-  // `question` is { id, text } or null. The same id picks the same person on
-  // the headset and in the console's live view.
+  // `question` is { id, seat, phase } or null.
   function setState({ mood, question }) {
     if (mood && HABITS[mood] && mood !== state.mood) {
       state.mood = mood;
       // A new mood shows within a couple of seconds, not all at once.
       for (const p of people) p.until = Math.min(p.until, clock + rand() * 2);
     }
+    state.listening = !!question && question.phase !== 'asking';
     const id = question ? question.id : null;
     if (id === (state.question ? state.question.id : null)) return;
     state.question = question;
     state.askedAt = clock;
-    state.speaking = false;
-    state.asker = question && state.count ? people[(question.id * 7 + 2) % state.count] : null;
+    state.voice = 0;
+    state.asker = question && state.count ? people[question.seat % state.count] : null;
   }
 
   function applaud() {
@@ -300,7 +306,7 @@ export function createAudience({ seats, rand }) {
     const askedFor = clock - state.askedAt;
     const clapping = clock < state.applauseUntil && !asking;
     const doing = asking || clapping ? 'watch' : p.doing;
-    const other = state.asker && !asking && askedFor > HAND_UP_S && state.speaking && p.crossed < 0.65 ? state.asker : null;
+    const other = state.asker && !asking && askedFor > HAND_UP_S && !state.listening && p.crossed < 0.65 ? state.asker : null;
 
     // Where to look: the speaker, the person asking, or somewhere else.
     headPosition(p, headAt);
@@ -334,9 +340,14 @@ export function createAudience({ seats, rand }) {
       if (askedFor < SPEAK_AT_S) right = 'raised';
       if (askedFor > HAND_UP_S) stand = 1;
       if (askedFor < HAND_UP_S) left = 'lap';
-      else if (askedFor >= SPEAK_AT_S) left = right = 'side';
+      else if (askedFor >= SPEAK_AT_S) {
+        left = 'side';
+        right = state.listening ? 'side' : 'mic';
+      }
       else left = 'side';
       lean = 0.02;
+      // Small nods now and then while the speaker answers.
+      if (state.listening && Math.sin(clock * 0.9) > 0.4) pitch += 0.06 * Math.sin(clock * 6);
     }
     if (clapping) left = right = 'clap';
 
@@ -386,10 +397,15 @@ export function createAudience({ seats, rand }) {
     hair[p.style].setMatrixAt(p.hairSlot, headM);
     placeAt(parts.eyes, p.i, headM, 0, EYE.y, 0, 1, p.lids, p.lids < 0.5 ? 0.9 : 1);
     placeAt(parts.brows, p.i, headM, 0, 0.036, 0, 1, p.smile < -0.2 ? -1 : 0.6, 1);
-    const talking = asking && state.speaking ? 0.55 + 0.45 * Math.sin(clock * 17) * Math.sin(clock * 5.3) : 0;
+    const talking = asking ? state.voice : 0;
     placeAt(parts.mouth, p.i, headM, 0, -0.052, 0, 1 - 0.2 * talking, (Math.abs(p.smile) < 0.15 ? 0.15 : p.smile) + 1.6 * talking, 1);
     const g = p.glasses ? 1 : 0;
     placeAt(parts.glasses, p.i, headM, 0, 0, 0, g, g, g);
+
+    // The microphone, in the hand of the person asking.
+    const mic = asking && p.stand > 0.5 ? 1 : 0;
+    m.makeRotationX(-0.5).scale(scale.setScalar(mic)).setPosition(p.points[3].x, p.points[3].y + 0.05, p.points[3].z + 0.05).premultiply(body);
+    parts.mic.setMatrixAt(p.i, m);
 
     // The phone sits between the hands, only while they look at it.
     const holding = doing === 'phone' && p.points[1].distanceTo(p.points[3]) < 0.14 ? 1 : 0;
@@ -429,9 +445,9 @@ export function createAudience({ seats, rand }) {
     get mood() { return state.mood; },
     // The person asking, once they are on their feet and ready to speak.
     askerReady: () => !!state.asker && clock - state.askedAt >= SPEAK_AT_S,
-    askerVoice: () => state.asker && state.asker.voice,
     askerHead: (out) => headPosition(state.asker, out),
-    setSpeaking(value) { state.speaking = value; },
+    // How far the asker's mouth is open, 0 to 1.
+    setVoice(value) { state.voice = value; },
     clapping: () => clock < state.applauseUntil && state.count > 0,
   };
 }
