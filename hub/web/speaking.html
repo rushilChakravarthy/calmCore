@@ -6,35 +6,43 @@
   <title>CalmCore public speaking</title>
   <link rel="stylesheet" href="style.css">
   <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #131111; }
     canvas { display: block; touch-action: none; }
-    #overlay {
-      position: fixed; left: 16px; top: 16px; right: 16px;
-      display: flex; gap: 12px; align-items: center; flex-wrap: wrap;
-      pointer-events: none;
+    /* Over the dark hall, so always light on dark. */
+    #intro, #overlay { position: fixed; color: #f6f3f3; }
+    #intro {
+      left: 0; right: 0; bottom: 0; padding: 120px 40px 36px; pointer-events: none;
+      background: linear-gradient(transparent, rgba(19, 17, 17, .88) 45%);
     }
-    #overlay > * { pointer-events: auto; }
-    #overlay .pill { background: rgba(255, 255, 255, 0.9); color: #17262b; }
-    #enter {
-      font-size: 18px; padding: 10px 22px; border-radius: 10px;
-      background: #2e7d8c; color: #fff; border: none;
-    }
-    #mic { font-size: 15px; padding: 10px 16px; border-radius: 10px; border: none; background: rgba(255, 255, 255, 0.9); color: #17262b; }
-    #enter:disabled { background: #7a8b90; }
-    #help {
-      position: fixed; left: 16px; bottom: 16px; max-width: 520px; margin: 0;
-      color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px;
-    }
+    #intro h1 { font-size: clamp(48px, 9vw, 132px); font-weight: 600; letter-spacing: -.055em; line-height: .92; margin: 0 0 24px -.04em; }
+    #intro .row { gap: 12px; align-items: center; }
+    #intro button { pointer-events: auto; min-height: 60px; padding: 12px 30px; font-size: 20px; font-weight: 600; }
+    #mic, #mic:not(:disabled):hover { background: #3a3535; color: #f6f3f3; }
+    #enter, #enter:not(:disabled):hover { background: #f6f3f3; color: #171515; }
+    #intro button:disabled { opacity: .6; }
+    #help { max-width: 62ch; margin: 18px 0 0; font-size: 16px; line-height: 1.5; color: #d8d0ce; }
+    #overlay { left: 40px; top: 24px; right: 40px; display: flex; gap: 8px 20px; align-items: center; flex-wrap: wrap; }
+    #overlay .brand { margin-right: auto; }
+    #overlay .pill { color: #f6f3f3; text-shadow: 0 1px 3px #000; }
+    #overlay .pill.on::before { background: #74c88f; }
+    #overlay .pill.off::before { background: #ff8a80; }
+    #info::before { display: none; }
     .views { display: none; gap: 4px; }
-    .views button {
-      font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
-      border: none; background: rgba(255, 255, 255, 0.85); color: #17262b;
-    }
-    .views button.on { background: #2e7d8c; color: #fff; }
+    .views button { min-height: 36px; padding: 4px 14px; font-size: 14px; background: rgba(30, 27, 27, .82); color: #f6f3f3; }
+    .views button.on, .views button.on:not(:disabled):hover { background: #f6f3f3; color: #171515; }
     body.spectate .views { display: inline-flex; }
-    body.spectate #enter, body.spectate #mic, body.spectate #help { display: none; }
-    body.spectate #overlay { left: 10px; top: auto; bottom: 10px; right: 10px; }
-    body.spectate #info { max-width: 100%; white-space: normal; }
+    body.spectate #intro, body.spectate .brand { display: none; }
+    body.spectate #overlay { top: auto; }
+    body.spectate #overlay { left: 0; right: 0; bottom: 0; padding: 48px 14px 14px; background: linear-gradient(transparent, rgba(19, 17, 17, .85) 60%); }
+    body.spectate #info { white-space: normal; }
+    /* Looking around on a computer: only the buttons stay. */
+    .looking #intro { background: none; }
+    .looking #intro h1, .looking #help { display: none; }
+    @media (max-width: 640px) {
+      #intro { padding: 100px 18px 20px; }
+      #overlay { left: 18px; right: 18px; top: 16px; }
+      #intro button { flex: 1 1 100%; }
+    }
   </style>
   <script type="importmap">
     { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
@@ -42,19 +50,25 @@
 </head>
 <body>
   <div id="overlay">
-    <button id="enter" type="button" disabled>Checking for VR…</button>
-    <button id="mic" type="button" disabled>Allow microphone</button>
-    <span id="link" class="pill off">Connecting…</span>
-    <span id="info" class="pill">Empty hall</span>
+    <span class="brand">CalmCore</span>
     <span class="views">
       <button type="button" data-view="eyes" class="on">Their eyes</button>
       <button type="button" data-view="behind">Behind them</button>
       <button type="button" data-view="above">From above</button>
     </span>
+    <span id="info" class="pill">Empty hall</span>
+    <span id="link" class="pill off" role="status">Connecting…</span>
   </div>
-  <p id="help">Computer: drag to look, <b>W A S D</b> to walk around the stage.
-    Headset: press <b>Allow microphone</b> so the audience can hear your answers, then <b>Enter VR</b>. Left stick walks, right stick turns.
-    To pause at any time, squeeze <b>both grip buttons</b>.</p>
+  <div id="intro">
+    <h1>Public speaking</h1>
+    <div class="row">
+      <button id="mic" type="button" disabled>Allow microphone</button>
+      <button id="enter" type="button" disabled>Checking for VR…</button>
+    </div>
+    <p id="help">Allow the microphone so the audience can hear your answers, then enter VR.
+      Left stick walks, right stick turns. Squeeze <b>both grip buttons</b> to pause at any time.
+      On a computer, drag to look and use <b>W A S D</b> to walk.</p>
+  </div>
   <script type="module" src="speaking.js"></script>
 </body>
 </html>

@@ -258,6 +258,9 @@ function showMic(state) {
   micButton.disabled = state === 'on' || state === 'unavailable';
 }
 if (!SPECTATE) {
+  document.addEventListener('pointerdown', (e) => {
+    if (e.target.tagName === 'CANVAS') document.body.classList.add('looking');
+  });
   micButton.addEventListener('click', () => mic.start());
   showMic(mic.state);
   mic.startIfAllowed();

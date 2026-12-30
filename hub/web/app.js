@@ -16,30 +16,38 @@
   };
   Object.assign(ui, {
     scenes: $('scenes'), liveLink: $('live-link'), levelTitle: $('level-title'), headsetControlText: $('headset-control-text'),
-    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'),     answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
+    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'), answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
     suggestions: $('suggestions'), said: $('said'), suggest: $('suggest'), autoAsk: $('auto-ask'), aiState: $('ai-state'), aiHint: $('ai-hint'), readAloud: $('read-aloud'),
     speechState: $('speech-state'), speechInstall: $('speech-install'), speechHint: $('speech-hint'), listen: $('listen'),
     phase: $('phase'), answerForm: $('answer-form'), answer: $('answer'), answerDone: $('answer-done'), talks: $('talks'),
+  });
+  Object.assign(ui, {
+    theme: $('theme'), todo: $('todo'), sceneTitle: $('scene-title'), statLevel: $('stat-level'), statLevelLabel: $('stat-level-label'),
+    statMood: $('stat-mood'), statSuds: $('stat-suds'), statSudsLabel: $('stat-suds-label'),
   });
   // What intensity 0..1 means in each scene. `max` is the same as in the
   // scene's own file.
   const SCENES = {
     heights: {
+      name: 'Heights',
       title: 'Height',
+      stat: (n) => [n, 'metres up'],
       max: 200, // metres
       text: (n) => (n === 0 ? 'Street' : `${n} m`),
       control: 'Let the person in the headset change the height (A = up, B = down)',
       levels: [
-        [0, 'Street'], [4, '4 m · 1 floor'], [10, '10 m · 3 floors'], [20, '20 m'],
+        [0, 'Street'], [4, '4 m'], [10, '10 m'], [20, '20 m'],
         [40, '40 m'], [80, '80 m'], [120, '120 m'], [200, '200 m'],
       ],
     },
     speaking: {
+      name: 'Public speaking',
       title: 'Audience size',
+      stat: (n) => [n, n === 1 ? 'person in the hall' : 'people in the hall'],
       max: 500, // people
-      text: (n) => (n === 0 ? 'Empty' : `${n} 👤`),
+      text: (n) => (n === 0 ? 'Empty' : `${n} ${n === 1 ? 'person' : 'people'}`),
       control: 'Let the person in the headset change the audience (A = more, B = fewer)',
-      levels: [[0, 'Empty'], [1, '1 person'], [5, '5'], [15, '15'], [40, '40'], [100, '100'], [250, '250'], [500, '500 · full']],
+      levels: [[0, 'Empty'], [1, '1'], [5, '5'], [15, '15'], [40, '40'], [100, '100'], [250, '250'], [500, '500']],
     },
   };
   const READY_QUESTIONS = {
@@ -63,6 +71,7 @@
   let stopLine = () => {};
   const voice = import('./voice.js');
 
+  const press = (button, on) => button.setAttribute('aria-pressed', on);
   const isOpen = () => socket && socket.readyState === WebSocket.OPEN;
 
   function send(type, payload = {}) {
@@ -110,19 +119,22 @@
   }
 
   function setIntensityView(v) {
-    const { max, text } = SCENES[shownScene];
+    const { max, text, stat } = SCENES[shownScene];
     const n = Math.round(v * max);
     ui.value.textContent = text(n);
-    for (const b of ui.levels.children) b.classList.toggle('on', Number(b.dataset.n) === n);
+    ui.slider.setAttribute('aria-valuetext', text(n));
+    [ui.statLevel.textContent, ui.statLevelLabel.textContent] = stat(n);
+    for (const b of ui.levels.children) press(b, Number(b.dataset.n) === n);
   }
 
   // Lays the page out for the scene the hub is in.
   function showScene(name) {
     if (name === shownScene) return;
     shownScene = name;
-    const { title, control, levels, max } = SCENES[name];
+    const { name: sceneName, title, control, levels, max } = SCENES[name];
+    ui.sceneTitle.textContent = sceneName;
     for (const e of document.querySelectorAll('[data-for]')) e.hidden = e.dataset.for !== name;
-    for (const b of ui.scenes.children) b.setAttribute('aria-pressed', b.dataset.scene === name);
+    for (const b of ui.scenes.children) press(b, b.dataset.scene === name);
     ui.liveLink.href = `/${name}?spectate`; // the live view itself follows the hub
     ui.levelTitle.textContent = title;
     ui.headsetControlText.textContent = control;
@@ -143,7 +155,8 @@
 
   function renderAudience() {
     const { mood, topic, question } = state.audience;
-    for (const b of ui.moods.children) b.classList.toggle('on', b.dataset.mood === mood);
+    for (const b of ui.moods.children) press(b, b.dataset.mood === mood);
+    ui.statMood.textContent = mood[0].toUpperCase() + mood.slice(1);
     if (document.activeElement !== ui.topic) ui.topic.value = topic;
 
     const people = Math.round(state.intensity * SCENES.speaking.max);
@@ -308,20 +321,48 @@
     ui.pause.classList.toggle('resume', paused);
     ui.sessionState.textContent = paused ? 'Paused' : 'Running';
     ui.sessionState.className = `pill ${paused ? 'paused-banner' : 'on'}`;
-    ui.sudsLog.replaceChildren(...(state.suds || []).map((e) => {
+    const ratings = state.suds || [];
+    ui.statSuds.textContent = ratings.length ? ratings[0].value : '–';
+    ui.statSudsLabel.textContent = ratings.length > 1 && ratings.length < 50 ? `distress, started at ${ratings.at(-1).value}` : 'distress, 0 to 10';
+    ui.sudsLog.replaceChildren(...ratings.map((e) => {
       const row = document.createElement('li');
       const time = new Date(e.atMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      row.append(el('span', '', time), el('span', 'v', String(e.value)),
+      row.append(el('span', '', time), el('span', 'v', String(e.value)), bar(e.value),
         el('span', '', levelText(e)), el('span', 'meta', e.source));
       return row;
     }));
 
     renderAudience();
+    renderTodo();
 
     ui.count.textContent = state.devices.length;
     ui.empty.hidden = state.devices.length > 0;
     ui.ping.disabled = !isOpen() || state.devices.length === 0;
     ui.devices.replaceChildren(...state.devices.map(deviceRow));
+  }
+
+  // What still has to be set up, on top of the page, until it is done.
+  function renderTodo() {
+    const { ai, speech, devices } = state;
+    const items = [];
+    if (!devices.some((d) => d.role === 'quest')) items.push('Open the scene on the Quest');
+    if (state.scene === 'speaking') {
+      if (speech.state === 'missing') items.push('Download the voices');
+      if (speech.state === 'downloading') items.push(`Voices downloading, ${Math.round(speech.progress * 100)}%`);
+      if (ai.state === 'notRunning') items.push('Open the Ollama app');
+      if (ai.state === 'notDownloaded') items.push('Download the AI model');
+    }
+    const key = items.join('|');
+    if (ui.todo.dataset.key === key) return;
+    ui.todo.dataset.key = key;
+    ui.todo.hidden = items.length === 0;
+    ui.todo.replaceChildren(...items.map((text) => {
+      const a = el('a', '', text);
+      a.href = text.includes('Ollama') || text.includes('AI model') ? '#question' : '#setup';
+      const row = document.createElement('li');
+      row.append(a);
+      return row;
+    }));
   }
 
   function deviceRow(d) {
@@ -341,6 +382,11 @@
     const e = document.createElement(tag);
     e.className = cls;
     if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function bar(value) {
+    const e = el('span', 'bar');
+    e.style.setProperty('--v', `${value * 10}%`);
     return e;
   }
   const li = (text) => { const e = document.createElement('li'); e.textContent = text; return e; };
@@ -394,6 +440,17 @@
     b.addEventListener('click', () => send('suds.report', { value: i }));
     ui.sudsButtons.append(b);
   }
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? 'dark' : 'light')) === 'dark';
+  const showTheme = () => { ui.theme.textContent = isDark() ? 'Light mode' : 'Dark mode'; };
+  ui.theme.addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('theme', next); } catch { /* private window */ }
+    showTheme();
+  });
+  dark.addEventListener('change', showTheme);
+  showTheme();
   // Space bar pauses or resumes, for speed in an emergency.
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Space' && e.target === document.body) {
