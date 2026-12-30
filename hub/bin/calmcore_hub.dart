@@ -7,8 +7,14 @@
 //   --name "CalmCore"    name shown to devices
 //   --remote-console     let other computers on the network open the console
 //   --no-open            do not open the browser on start
+//   --model gemma4:e2b   another Ollama model for the audience's questions
 //
-// The heights scene is served over HTTPS on port 8443, because the headset
+// The public speaking audience's questions are written by a free AI model on
+// this Mac, if Ollama is running (see the README). Without it, questions are
+// typed or picked from a list. Voices and listening are downloaded from the
+// console.
+//
+// The VR scenes are served over HTTPS on port 8443, because the headset
 // browser only allows VR on https pages. The certificate is self-signed.
 import 'dart:async';
 import 'dart:io';
@@ -28,12 +34,22 @@ Future<void> main(List<String> args) async {
   }
 
   final tls = await _certificate();
+  final model = text('--model', AudienceAi.defaultModel);
+  if (AudienceAi.isCloudModel(model)) {
+    stderr.writeln(
+      '$model runs on a server, not on this Mac, so notes about the session '
+      'would leave it. Pick another model.',
+    );
+    exit(1);
+  }
   final hub = HubServer(
     tls: tls.context,
     port: option('--port', kHubPort),
     hubName: text('--name', 'CalmCore Mac'),
     webRoot: await _webRoot(),
     allowRemoteConsole: args.contains('--remote-console'),
+    ai: AudienceAi(model: model),
+    speech: Speech(),
   );
   try {
     await hub.start();
@@ -70,7 +86,7 @@ Future<void> main(List<String> args) async {
     ..writeln('CalmCore hub is running.')
     ..writeln('  Console:  $consoleUrl  (open this in a browser on this Mac)')
     ..writeln(
-      '  Quest heights scene: ${hub.boundTlsPort == null ? 'needs HTTPS (off)' : hub.addresses.map((a) => 'https://$a:${hub.boundTlsPort}/heights').join(' or ')}',
+      '  Quest: ${hub.boundTlsPort == null ? 'needs HTTPS (off)' : hub.addresses.map((a) => 'https://$a:${hub.boundTlsPort}/${hub.scene}').join(' or ')} (moves to the scene picked on the console)',
     )
     ..writeln(
       '  Test page for any device: open ${hub.addresses.map((a) => 'http://$a:${hub.boundPort}/device').join(' or ')} in its browser',

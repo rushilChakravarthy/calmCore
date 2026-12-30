@@ -9,8 +9,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'protocol.dart';
+import 'audience_ai.dart';
+import 'audience_session.dart';
+import 'speech.dart';
 
 class ConnectedDevice {
   ConnectedDevice._(this.id, this._socket, this.connectedAt);
@@ -36,12 +40,20 @@ class SudsEntry {
     required this.value,
     required this.intensity,
     required this.source,
+    required this.scene,
+    this.mood,
   });
 
   final DateTime at;
   final int value;
   final double intensity;
   final String source;
+
+  /// The scene the user was in, which says what [intensity] means.
+  final String scene;
+
+  /// How the audience behaved, in the public speaking scene only.
+  final String? mood;
 }
 
 class HubServer {
@@ -53,12 +65,33 @@ class HubServer {
     this.allowRemoteConsole = false,
     this.tls,
     this.tlsPort = kHubTlsPort,
-  });
+    AudienceAi? ai,
+    Speech? speech,
+    Duration autoAskAfter = const Duration(seconds: 8),
+    Duration answerQuiet = const Duration(milliseconds: 3500),
+  }) {
+    audience = AudienceSession(
+      ai: ai,
+      speech: speech,
+      autoAskAfter: autoAskAfter,
+      answerQuiet: answerQuiet,
+      isOpen: () => _scene == SceneName.speaking,
+      people: () => _scene == SceneName.speaking
+          ? (_intensity * kMaxAudience).round()
+          : 0,
+      isPaused: () => _paused,
+      changed: _broadcastAudience,
+      notify: _notify,
+    );
+  }
 
   /// Certificate for the HTTPS listener. The headset browser only allows
   /// VR (WebXR) on https pages, so the heights scene is opened over this.
   /// Null: no HTTPS.
   final SecurityContext? tls;
+
+  /// The public speaking scene's audience.
+  late final AudienceSession audience;
 
   /// Port for HTTPS and wss. Use 0 in tests.
   final int tlsPort;
@@ -131,6 +164,12 @@ class HubServer {
       https.listen(_handleRequest, onError: (Object _) {});
     }
     _pingTimer = Timer.periodic(pingEvery, (_) => pingAll());
+    if (audience.ai != null) {
+      unawaited(audience.checkModel());
+      _modelTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        if (_consoles.isNotEmpty) unawaited(audience.checkModel());
+      });
+    }
     // Coalesce bursts of changes into at most ~20 console updates a second.
     _consoleSub ??= _changes.stream.listen(
       (_) => _consoleTimer ??= Timer(
@@ -146,6 +185,9 @@ class HubServer {
   Future<void> stop() async {
     _pingTimer?.cancel();
     _pingTimer = null;
+    _modelTimer?.cancel();
+    _modelTimer = null;
+    audience.stop();
     for (final device in _sockets.values.toList()) {
       await device._socket.close(WebSocketStatus.goingAway, 'hub stopping');
     }
@@ -201,10 +243,86 @@ class HubServer {
       _send(device, MsgType.sessionState, {
         'paused': _paused,
         'headsetControl': _headsetControl,
+        'scene': _scene,
         'by': by,
       });
     }
     _notify();
+  }
+
+  String _scene = SceneName.heights;
+
+  /// The scene the therapist picked. Pages showing another one go calm and
+  /// move to this one.
+  String get scene => _scene;
+
+  /// Switches scene. The new one always starts at its lowest level.
+  void setScene(String value) {
+    if (_scene == value || !SceneName.all.contains(value)) return;
+    _scene = value;
+    _headsetControl = false;
+    // The scene goes first, so the old one is calm before the level changes.
+    _broadcastSession('console');
+    audience.leaveScene();
+    setIntensity(0);
+  }
+
+  Timer? _modelTimer;
+
+  // The microphone being listened to. With two scenes open, the headset's.
+  ConnectedDevice? _mic;
+  int _micAtUs = 0;
+
+  /// True while sound arrives from a microphone.
+  bool get _hearing =>
+      _mic != null &&
+      _clock.elapsedMicroseconds - _micAtUs < Duration.microsecondsPerSecond;
+
+  void _handleSound(ConnectedDevice device, List<int> bytes) {
+    if (device != _mic) {
+      if (_hearing && device.role != Role.quest) return;
+      _mic = device;
+      _notify();
+    }
+    _micAtUs = _clock.elapsedMicroseconds;
+    audience.sound(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
+  }
+
+  void _broadcastAudience() {
+    for (final device in devices) {
+      _send(device, MsgType.audienceState, audience.toDevice());
+    }
+    _notify();
+  }
+
+  void _applaud() {
+    if (_paused || _intensity == 0 || _scene != SceneName.speaking) return;
+    for (final device in devices) {
+      _send(device, MsgType.audienceApplaud, const {});
+    }
+    _relayToConsoles(Message(MsgType.audienceApplaud, _from).encode());
+  }
+
+  Future<void> _suggestQuestions(WebSocket console, Message msg) async {
+    if (audience.ai == null) return;
+    Map<String, dynamic> reply;
+    try {
+      reply = {
+        'questions': await audience.suggest(
+          topic: _string(msg.payload['topic'], ''),
+          said: _string(msg.payload['said'], ''),
+        ),
+      };
+    } on AudienceAiException catch (e) {
+      reply = {'error': e.message};
+    }
+    try {
+      console.add(
+        Message(MsgType.questionsSuggested, _from, payload: reply).encode(),
+      );
+    } on StateError {
+      _consoles.remove(console);
+    }
   }
 
   final _suds = <SudsEntry>[];
@@ -221,6 +339,7 @@ class HubServer {
     if (_paused == value) return;
     _paused = value;
     _broadcastSession(by);
+    audience.pauseChanged();
   }
 
   /// Records a distress rating (clamped to 0..10, whole numbers).
@@ -231,6 +350,8 @@ class HubServer {
         value: value.round().clamp(0, 10),
         intensity: _intensity,
         source: source,
+        scene: _scene,
+        mood: _scene == SceneName.speaking ? audience.mood : null,
       ),
     );
     if (_suds.length > 500) _suds.removeAt(0);
@@ -243,6 +364,7 @@ class HubServer {
     for (final device in devices) {
       _send(device, MsgType.intensitySet, {'value': _intensity});
     }
+    audience.sizeChanged();
     _notify();
   }
 
@@ -263,6 +385,21 @@ class HubServer {
       }
       final socket = await WebSocketTransformer.upgrade(request);
       _acceptConsole(socket);
+      return;
+    }
+    if (path.startsWith('/speech/')) {
+      final clip = audience.clip(path.substring('/speech/'.length));
+      final response = request.response;
+      if (clip == null) {
+        response.statusCode = HttpStatus.notFound;
+      } else {
+        response.headers
+          ..set(HttpHeaders.contentTypeHeader, 'audio/wav')
+          ..set(HttpHeaders.cacheControlHeader, 'no-store')
+          ..contentLength = clip.length;
+        response.add(clip);
+      }
+      await response.close();
       return;
     }
     if (path == '/models/list') {
@@ -346,6 +483,7 @@ class HubServer {
     'jpg': 'image/jpeg',
     'jpeg': 'image/jpeg',
     'webp': 'image/webp',
+    'woff2': 'font/woff2',
   };
 
   /// Pages any device on the network may open: the device page lets a
@@ -357,6 +495,14 @@ class HubServer {
         'device.js',
         'scene.html',
         'scene.js',
+        'speaking.html',
+        'speaking.js',
+        'audience.js',
+        'crowd.js',
+        'hall.js',
+        'voice.js',
+        'mic-worklet.js',
+        'shared.js',
         'style.css',
       }.contains(rel) ||
       rel.startsWith('vendor/') ||
@@ -369,6 +515,7 @@ class HubServer {
       '/' => 'index.html',
       '/device' || '/device/' => 'device.html',
       '/heights' => 'scene.html',
+      '/speaking' => 'speaking.html',
       final p => Uri.decodeComponent(p.substring(1)),
     };
     final allowed = isPublicFile(rel) || _consoleAllowed(request);
@@ -406,7 +553,7 @@ class HubServer {
   void _acceptConsole(WebSocket socket) {
     _consoles.add(socket);
     socket.listen(
-      (raw) => _handleConsole(Message.tryDecode(raw)),
+      (raw) => _handleConsole(socket, Message.tryDecode(raw)),
       onDone: () => _consoles.remove(socket),
       onError: (Object _) => _consoles.remove(socket),
       cancelOnError: true,
@@ -414,7 +561,7 @@ class HubServer {
     _sendConsole(socket, consoleState());
   }
 
-  void _handleConsole(Message? msg) {
+  void _handleConsole(WebSocket console, Message? msg) {
     if (msg == null) return;
     switch (msg.type) {
       case MsgType.intensitySet:
@@ -431,6 +578,34 @@ class HubServer {
       case MsgType.sudsReport:
         final value = msg.payload['value'];
         if (value is num) reportSuds(value);
+      case MsgType.sceneSet:
+        setScene(_string(msg.payload['scene'], ''));
+      case MsgType.audienceSet:
+        final mood = msg.payload['mood'];
+        final topic = msg.payload['topic'];
+        final said = msg.payload['said'];
+        audience.set(
+          mood: mood is String ? mood : null,
+          topic: topic is String ? topic : null,
+          said: said is String ? said : null,
+        );
+      case MsgType.audienceAuto:
+        audience.setAutoAsk(msg.payload['enabled'] == true);
+      case MsgType.audienceListen:
+        audience.setListen(msg.payload['enabled'] == true);
+      case MsgType.audienceAsk:
+        audience.ask(_string(msg.payload['text'], ''));
+      case MsgType.audienceAnswer:
+        final text = _string(msg.payload['text'], '');
+        text.isEmpty ? audience.answerDone() : audience.answer(text);
+      case MsgType.audienceAnswered:
+        audience.finish();
+      case MsgType.speechInstall:
+        unawaited(audience.installSpeech());
+      case MsgType.audienceApplaud:
+        _applaud();
+      case MsgType.questionsSuggest:
+        unawaited(_suggestQuestions(console, msg));
     }
   }
 
@@ -445,6 +620,11 @@ class HubServer {
     'intensity': _intensity,
     'paused': _paused,
     'headsetControl': _headsetControl,
+    'scene': _scene,
+    'audience': audience.toDevice(),
+    'ai': audience.aiState(),
+    'speech': {...audience.speechState(), 'hearing': _hearing},
+    'conversations': audience.conversations(),
     'suds': [
       for (final e in _suds.reversed.take(50))
         {
@@ -452,6 +632,8 @@ class HubServer {
           'value': e.value,
           'intensity': e.intensity,
           'source': e.source,
+          'scene': e.scene,
+          'mood': e.mood,
         },
     ],
     'devices': [
@@ -505,7 +687,9 @@ class HubServer {
     );
     _sockets[device.id] = device;
     socket.listen(
-      (raw) => _handleMessage(device, Message.tryDecode(raw)),
+      (raw) => raw is List<int>
+          ? _handleSound(device, raw)
+          : _handleMessage(device, Message.tryDecode(raw)),
       onDone: () => _remove(device),
       onError: (Object _) => _remove(device),
       cancelOnError: true,
@@ -528,6 +712,8 @@ class HubServer {
           'intensity': _intensity,
           'paused': _paused,
           'headsetControl': _headsetControl,
+          'scene': _scene,
+          'audience': audience.toDevice(),
         });
         _notify();
         pingAll();
@@ -544,6 +730,8 @@ class HubServer {
         _relayToConsoles(
           Message(MsgType.viewPose, device.id, payload: msg.payload).encode(),
         );
+      case MsgType.audienceSaid:
+        audience.lineSaid(msg.payload['id'], msg.payload['turn']);
       case MsgType.intensityRequest:
         // The headset may pick a height only while the console allows it,
         // and never while paused.

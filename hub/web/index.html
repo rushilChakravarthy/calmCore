@@ -5,48 +5,174 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>CalmCore console</title>
   <link rel="stylesheet" href="style.css">
+  <script>
+    // Before the first paint, so the page doesn't flash in the other theme.
+    try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
 </head>
-<body>
-  <header>
-    <h1>CalmCore console</h1>
-    <span id="link" class="pill off">Connecting to hub…</span>
-  </header>
+<body class="console">
+  <div class="topbar">
+    <span class="brand">CalmCore</span>
+    <nav id="scenes" class="switch" aria-label="Scene">
+      <button type="button" data-scene="heights" disabled>Heights</button>
+      <button type="button" data-scene="speaking" disabled>Public speaking</button>
+    </nav>
+    <span id="link" class="pill off" role="status">Connecting to hub…</span>
+    <button id="theme" type="button" class="theme" role="switch" aria-checked="false" aria-label="Dark mode" title="Dark mode">
+      <span class="sun"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.4"/><path d="M7.3 0h1.4v3H7.3zM7.3 13h1.4v3H7.3zM0 7.3h3v1.4H0zM13 7.3h3v1.4h-3zM2 3l1-1 2.100 2.100-1 1zM10.900 11.900l1-1L14 13l-1 1zM2 13l2.100-2.100 1 1L3 14zM10.900 4.100 13 2l1 1-2.100 2.100z"/></svg></span>
+      <span class="moon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1a7 7 0 1 0 9 9A6 6 0 0 1 6 1z"/></svg></span>
+    </button>
+    <span id="session-state" class="pill on" role="status">Running</span>
+    <button id="pause" type="button" class="danger" title="Space bar" disabled>Pause</button>
+  </div>
 
   <main>
-    <div class="col">
-    <section class="card live">
-      <div class="card-head">
-        <h2>Live view</h2>
-        <a class="hint" href="/heights?spectate" target="_blank" rel="noopener">Open full screen ↗</a>
-      </div>
-      <iframe id="live" src="/heights?spectate" title="What the user sees in the headset"></iframe>
-      <p class="hint">Rebuilt live on this Mac from the headset's head and hand positions, about 20 times a second. Switch between their eyes, behind them, and from above.</p>
+    <section class="hero">
+      <h1 id="scene-title">CalmCore</h1>
+      <dl class="stats">
+        <div><dd id="stat-level">–</dd><dt id="stat-level-label">Level</dt></div>
+        <div data-for="speaking" hidden><dd id="stat-mood">–</dd><dt>audience mood</dt></div>
+        <div><dd id="stat-suds">–</dd><dt id="stat-suds-label">distress, 0 to 10</dt></div>
+      </dl>
     </section>
 
-  <section class="card guide" id="guide">
-    <h2>How to run a session</h2>
+    <ul id="todo" class="todo" aria-label="Still to set up" hidden></ul>
+
+    <div class="stage">
+      <div class="col">
+        <section class="live">
+          <iframe id="live" src="/heights?spectate" title="What the user sees in the headset"></iframe>
+          <p class="hint">What the user sees, live. <a id="live-link" href="/heights?spectate" target="_blank" rel="noopener">Open full screen ↗</a></p>
+        </section>
+
+        <section class="card">
+          <h2>Distress rating</h2>
+          <p class="hint">Ask "how anxious do you feel, 0 to 10?" and tap the answer. It's logged with the level at that moment.</p>
+          <div id="suds-buttons" class="suds" role="group" aria-label="Distress from 0, calm, to 10, the worst"></div>
+          <div class="scale" aria-hidden="true"><span>Calm</span><span>The worst</span></div>
+          <ul id="suds-log" class="log"></ul>
+        </section>
+      </div>
+
+      <div class="col">
+        <section class="card">
+          <h2 id="level-title">Height</h2>
+          <output id="value" class="figure" for="slider">0 m</output>
+          <input id="slider" type="range" min="0" max="1" step="any" value="0" aria-labelledby="level-title" disabled>
+          <div id="levels" class="chips"></div>
+          <p class="hint" data-for="heights">The headset fades to black and back at the new height. The roof has no railings. The plank sticks out 4 m past the front edge.</p>
+          <p class="hint" data-for="speaking" hidden>The headset fades to black and back with the new audience. The front fills up first.</p>
+          <label class="check"><input id="headset-control" type="checkbox" disabled>
+            <span id="headset-control-text">Let the person in the headset change the height (A = up, B = down)</span></label>
+        </section>
+
+        <section class="card" data-for="speaking" hidden>
+          <h2>Mood</h2>
+          <div id="moods" class="moods">
+            <button type="button" data-mood="friendly" disabled><b>Friendly</b><small>Smile, nod, look at the speaker</small></button>
+            <button type="button" data-mood="neutral" disabled><b>Neutral</b><small>Polite, no strong reactions</small></button>
+            <button type="button" data-mood="bored" disabled><b>Bored</b><small>Phones, whispering, dozing off</small></button>
+            <button type="button" data-mood="tough" disabled><b>Tough</b><small>Arms crossed, shaking heads</small></button>
+          </div>
+          <button id="applaud" type="button" class="wide" disabled>Applause</button>
+        </section>
+      </div>
+    </div>
+
+    <section class="ink" id="qa" data-for="speaking" hidden>
+      <h2 class="big">Questions and answers</h2>
+      <div class="qa">
+        <div class="col">
+          <section class="card">
+            <h3><label for="topic">Topic of the talk</label></h3>
+            <input id="topic" type="text" maxlength="120" placeholder="For example: why our campus needs more trees">
+            <h3><label for="said">What the speaker has said so far</label></h3>
+            <textarea id="said" rows="3" maxlength="4000" placeholder="Filled in while listening, or type it"></textarea>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><h3><label for="question">Ask a question</label></h3><span id="ai-state" class="pill">Checking…</span></div>
+            <form id="ask-form" class="ask">
+              <input id="question" type="text" maxlength="300" placeholder="Type a question, or pick one below" autocomplete="off">
+              <button type="submit" class="primary" disabled>Ask</button>
+            </form>
+            <p id="ask-hint" class="hint">Someone raises a hand, stands up and asks it.</p>
+            <ul id="suggestions" class="suggestions"></ul>
+            <button id="suggest" type="button" class="wide" disabled>Write questions</button>
+            <label class="check"><input id="auto-ask" type="checkbox" disabled> Let the audience ask by itself</label>
+            <label class="check"><input id="read-aloud" type="checkbox"> Play the audience's voices on this Mac too</label>
+            <p id="ai-hint" class="hint"></p>
+          </section>
+        </div>
+
+        <section class="card conversation">
+          <div class="card-head"><h3>Conversation</h3><span id="phase" class="pill live-pill" role="status" hidden></span></div>
+          <div id="asking" class="asking" hidden>
+            <form id="answer-form" class="ask">
+              <input id="answer" type="text" maxlength="2000" placeholder="Or type what they answered" autocomplete="off" aria-label="The speaker's answer">
+              <button type="submit">Send</button>
+            </form>
+            <div class="row">
+              <button id="answer-done" type="button" title="Don't wait for a silence">They've finished answering</button>
+              <button id="answered" type="button">Move on</button>
+            </div>
+          </div>
+          <div id="talks"></div>
+          <p id="talk-hint" class="hint">Every question, what the speaker answered and what the audience made of it appears here. It is gone when the hub stops.</p>
+        </section>
+      </div>
+    </section>
+
+    <section class="band" id="setup">
+      <h2 class="big">Set-up</h2>
+      <div class="cards">
+        <section class="card">
+          <h3>Headset</h3>
+          <p class="hint">Open the first address in the Quest browser. It follows the scene you pick at the top. The second is a simple test page for a phone or headset.</p>
+          <ul id="device-links" class="addresses"></ul>
+          <details class="more"><summary>About this hub</summary><dl id="status" class="facts"></dl></details>
+        </section>
+
+        <section class="card" data-for="speaking" hidden>
+          <div class="card-head"><h3>Voices and listening</h3><span id="speech-state" class="pill">Checking…</span></div>
+          <p id="speech-hint" class="hint"></p>
+          <button id="speech-install" type="button" class="primary wide" hidden>Download</button>
+          <label class="check"><input id="listen" type="checkbox" disabled> Listen to the speaker through their microphone</label>
+        </section>
+
+        <section class="card">
+          <div class="card-head"><h3>Devices <span id="count" class="count">0</span></h3><button id="ping" type="button" disabled>Ping all</button></div>
+          <ul id="devices" class="devices"></ul>
+          <p id="empty" class="hint">Waiting for the Quest and phones to connect…</p>
+        </section>
+      </div>
+    </section>
+
+  <section class="guide" data-for="heights">
+    <h2 class="big">How to run a session</h2>
+    <div class="steps">
     <details open>
       <summary>Before the session</summary>
       <ol>
         <li>Mac and Quest on the same Wi-Fi (a phone hotspot works anywhere).</li>
         <li>On the Quest, check Guardian is on and the play area is clear: real steps can't be stopped by the scene.</li>
-        <li>In the Quest Browser, open the <code>https://…:8443/heights</code> address above. First time: <b>Advanced</b>, then <b>Proceed</b>.</li>
+        <li>In the Quest Browser, open the <code>https://…:8443/heights</code> address shown under Set-up. First time: <b>Advanced</b>, then <b>Proceed</b>.</li>
         <li>Set the height to <b>Street</b> before the user puts the headset on.</li>
         <li>Agree a stop signal: saying "stop", or squeezing both grip buttons.</li>
-        <li>Ask for a starting distress rating (0–10) and tap it under Session.</li>
+        <li>Ask for a starting distress rating (0–10) and tap it under Distress rating.</li>
       </ol>
     </details>
-    <details open>
+    <details>
       <summary>Tell the user</summary>
       <ul>
         <li>Press <b>Enter VR</b> in the browser.</li>
         <li><b>Left stick</b> walks, <b>right stick</b> turns. Real steps work too.</li>
         <li><b>Trigger</b> near the crate picks things up. Let go while moving the hand to throw.</li>
         <li><b>Both grip buttons</b> pause at any time. You'll see a calm room.</li>
-        <li>If you allow it below the height buttons, <b>A</b> goes up a level and <b>B</b> goes down.</li>
+        <li>If you allow it under the height slider, <b>A</b> goes up a level and <b>B</b> goes down.</li>
       </ul>
     </details>
-    <details open>
+    <details>
       <summary>During the session</summary>
       <ol>
         <li>Go up one level at a time. Wait until the distress rating has dropped by about half before the next level.</li>
@@ -72,49 +198,62 @@
         <li><b>Live view says "No headset":</b> the scene isn't open on the Quest, or it's open in another browser tab.</li>
       </ul>
     </details>
+    </div>
   </section>
+
+  <section class="guide" data-for="speaking" hidden>
+    <h2 class="big">How to run a session</h2>
+    <div class="steps">
+    <details open>
+      <summary>Before the session</summary>
+      <ol>
+        <li>Mac and Quest on the same Wi-Fi (a phone hotspot works anywhere).</li>
+        <li>On the Quest, check Guardian is on and the play area is clear: real steps can't be stopped by the scene.</li>
+        <li>In the Quest Browser, open the <code>https://…:8443/speaking</code> address shown under Set-up. First time: <b>Advanced</b>, then <b>Proceed</b>.</li>
+        <li>Leave the audience on <b>Empty</b> and <b>Friendly</b> before the user puts the headset on.</li>
+        <li>Agree what they'll talk about, two or three minutes is enough, and type it as the topic.</li>
+        <li>Agree a stop signal: saying "stop", or squeezing both grip buttons.</li>
+        <li>Ask for a starting distress rating (0–10) and tap it under Distress rating.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>Tell the user</summary>
+      <ul>
+        <li>Press <b>Enter VR</b> in the browser. You'll be on a stage, facing the seats.</li>
+        <li><b>Left stick</b> walks, <b>right stick</b> turns. Real steps work too.</li>
+        <li>People may raise a hand, stand up and ask something. Answer out loud, in your own words.</li>
+        <li><b>Both grip buttons</b> pause at any time. You'll see a calm room.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>During the session</summary>
+      <ol>
+        <li>Start in the empty room: look around, walk around the red carpet, say a few sentences.</li>
+        <li>Then change one thing at a time: a bigger audience, a harder mood, or a question. Wait until the distress rating has dropped by about half before the next change.</li>
+        <li>Ask for a rating every 1–2 minutes and after each change. Each one is logged with the audience at that moment.</li>
+        <li>Encourage looking at faces, not at the floor or the screen. The live view says where they're looking.</li>
+        <li>Questions: send one and let the user answer out loud. The person who asked replies, and sits down when they are satisfied. <b>Move on</b> ends it at any time. Start with easy ones and a friendly audience.</li>
+        <li>If a rating is 8 or more, or they ask to stop: press <b>Pause</b> (or Space). Only you can resume.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>After the session</summary>
+      <ol>
+        <li>End with <b>Applause</b>, then set the audience to <b>Empty</b> and pause, before they take the headset off.</li>
+        <li>Ask for a final rating.</li>
+        <li>The ratings log is on this page until the hub is stopped. Copy it if you need to keep it.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>If something goes wrong</summary>
+      <ul>
+        <li><b>Questions appear but aren't spoken:</b> Download the voices under <b>Set-up</b>, and tap the page on the Quest once before entering VR. You can also tick <b>Play the audience's voices on this Mac too</b>.</li>
+        <li><b>Headset shows "Waiting for the therapist's console":</b> it lost the Mac for 6 seconds. Check the Wi-Fi and that the Terminal running the hub is still open.</li>
+        <li><b>Live view says it's waiting for the headset:</b> the scene isn't open on the Quest. If the user is still in the other scene in VR, they see a calm room: pulling the trigger leaves VR, and the new scene opens by itself.</li>
+      </ul>
+    </details>
     </div>
-    <div class="col">
-    <section class="card" id="hub-card">
-      <h2>Hub</h2>
-      <dl id="status"></dl>
-      <p class="hint">On the Quest, open the heights scene (<code>/heights</code>) in the browser. <code>/device</code> is a simple test page for a phone or headset.</p>
-      <ul id="device-links" class="addresses"></ul>
-    </section>
-
-    <section class="card" id="session-card">
-      <div class="card-head">
-        <h2>Session <span id="session-state" class="pill on">Running</span></h2>
-        <button id="pause" type="button" class="danger" disabled>Pause</button>
-      </div>
-      <p class="hint">Pause turns the headset to a calm, neutral view straight away. The user can also pause from the headset by squeezing both grip buttons. Only you can resume.</p>
-      <h3>Distress rating (SUDS 0–10)</h3>
-      <div id="suds-buttons" class="suds"></div>
-      <p class="hint">Ask "how anxious do you feel, 0 to 10?" and tap the answer. It's logged with the height at that moment.</p>
-      <ul id="suds-log" class="log"></ul>
-    </section>
-
-    <section class="card">
-      <h2>Height</h2>
-      <div id="levels" class="levels"></div>
-      <div class="intensity">
-        <input id="slider" type="range" min="0" max="1" step="0.005" value="0" aria-label="Height" disabled>
-        <output id="value" for="slider">0 m</output>
-      </div>
-      <label class="check"><input id="headset-control" type="checkbox" disabled>
-        Let the person in the headset change the height (A = up, B = down)</label>
-      <p class="hint">The headset fades to black and back at the new height, half a second after you stop moving the slider. The roof has no railings. The plank sticks out 4 m past the front edge.</p>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>Devices <span id="count" class="count">0</span></h2>
-        <button id="ping" type="button" disabled>Ping all</button>
-      </div>
-      <ul id="devices" class="devices"></ul>
-      <p id="empty" class="hint">Waiting for the Quest and phones to connect…</p>
-    </section>
-    </div>
+  </section>
   </main>
 
   <script src="app.js"></script>
