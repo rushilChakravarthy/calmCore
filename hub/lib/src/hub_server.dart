@@ -483,6 +483,7 @@ class HubServer {
     'jpg': 'image/jpeg',
     'jpeg': 'image/jpeg',
     'webp': 'image/webp',
+    'woff2': 'font/woff2',
   };
 
   /// Pages any device on the network may open: the device page lets a

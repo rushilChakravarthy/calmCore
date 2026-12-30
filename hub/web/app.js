@@ -442,7 +442,7 @@
   }
   const dark = matchMedia('(prefers-color-scheme: dark)');
   const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? 'dark' : 'light')) === 'dark';
-  const showTheme = () => { ui.theme.textContent = isDark() ? 'Light mode' : 'Dark mode'; };
+  const showTheme = () => { ui.theme.setAttribute('aria-checked', isDark()); };
   ui.theme.addEventListener('click', () => {
     const next = isDark() ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;

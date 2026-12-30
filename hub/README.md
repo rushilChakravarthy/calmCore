@@ -34,6 +34,7 @@ dart run bin/calmcore_hub.dart        # opens the console in your browser
 | `web/` | The console page: `index.html`, `app.js`, `style.css`. Plain HTML and JavaScript, no build step. Edit and refresh the browser. |
 | `lib/src/hub_server.dart` | WebSocket server for devices (`/ws`) and the console (`/console`), and the page files |
 | `lib/src/protocol.dart` | Message format (see [`../protocol`](../protocol)) |
+| `web/vendor/fonts/` | Playfair Display and Hanken Grotesk, both free under the SIL Open Font License |
 | `lib/src/audience_session.dart` | The public speaking audience: who asks what, and the conversation that follows |
 | `lib/src/audience_ai.dart` | Writes questions and judges answers with a free AI model on this Mac, through [Ollama](https://ollama.com) |
 | `lib/src/speech.dart` | Voices and speech recognition on this Mac, through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), and their download |

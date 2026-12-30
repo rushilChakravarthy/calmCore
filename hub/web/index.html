@@ -18,7 +18,10 @@
       <button type="button" data-scene="speaking" disabled>Public speaking</button>
     </nav>
     <span id="link" class="pill off" role="status">Connecting to hub…</span>
-    <button id="theme" type="button" class="quiet">Dark mode</button>
+    <button id="theme" type="button" class="theme" role="switch" aria-checked="false" aria-label="Dark mode" title="Dark mode">
+      <span class="sun"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.4"/><path d="M7.3 0h1.4v3H7.3zM7.3 13h1.4v3H7.3zM0 7.3h3v1.4H0zM13 7.3h3v1.4h-3zM2 3l1-1 2.100 2.100-1 1zM10.900 11.900l1-1L14 13l-1 1zM2 13l2.100-2.100 1 1L3 14zM10.900 4.100 13 2l1 1-2.100 2.100z"/></svg></span>
+      <span class="moon"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1a7 7 0 1 0 9 9A6 6 0 0 1 6 1z"/></svg></span>
+    </button>
     <span id="session-state" class="pill on" role="status">Running</span>
     <button id="pause" type="button" class="danger" title="Space bar" disabled>Pause</button>
   </div>
@@ -76,7 +79,7 @@
       </div>
     </div>
 
-    <section class="band" data-for="speaking" hidden>
+    <section class="ink" id="qa" data-for="speaking" hidden>
       <h2 class="big">Questions and answers</h2>
       <div class="qa">
         <div class="col">
