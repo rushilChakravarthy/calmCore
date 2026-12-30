@@ -14,12 +14,15 @@
       pointer-events: none;
     }
     #overlay > * { pointer-events: auto; }
-    #overlay .pill { background: rgba(255, 255, 255, 0.9); color: #17262b; }
+    #overlay .pill { background: rgba(246, 243, 243, .94); color: #171515; padding: 6px 14px; border-radius: 999px; }
+    #overlay .pill.on::before { background: #23743f; }
+    #overlay .pill.off::before { background: #b3261e; }
+    #info::before { display: none; }
     #enter {
       font-size: 18px; padding: 10px 22px; border-radius: 10px;
-      background: #2e7d8c; color: #fff; border: none;
+      background: #171515; color: #f6f3f3; border-radius: 999px;
     }
-    #enter:disabled { background: #7a8b90; }
+    #enter:disabled { background: #4a4543; opacity: .9; }
     #help {
       position: fixed; left: 16px; bottom: 16px; max-width: 520px; margin: 0;
       color: #fff; text-shadow: 0 1px 3px #000; font-size: 13px;
@@ -33,7 +36,7 @@
       font-size: 13px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
       border: none; background: rgba(255, 255, 255, 0.85); color: #17262b;
     }
-    .views button.on { background: #2e7d8c; color: #fff; }
+    .views button.on { background: #171515; color: #f6f3f3; }
     body.spectate .views { display: inline-flex; }
     body.spectate #enter, body.spectate #help { display: none; }
     body.spectate #overlay { left: 10px; top: auto; bottom: 10px; right: 10px; }
