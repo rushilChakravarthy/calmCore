@@ -14,7 +14,7 @@ export const EYE_HEIGHT = 1.6; // outside VR only
 const WALK_SPEED = 1.3; // m/s, a calm walk
 const SNAP_TURN = Math.PI / 6;
 const POSE_EVERY = 50; // ms between view poses sent to the console
-const SCENE_TITLES = { heights: 'heights', speaking: 'public speaking' };
+const SCENE_TITLES = { heights: 'heights', speaking: 'public speaking', interview: 'job interview' };
 
 export const clamp01 = (v) => Math.min(1, Math.max(0, v));
 export const round = (v) => Math.round(v * 1000) / 1000;
@@ -386,7 +386,7 @@ export function makeRenderer() {
 }
 
 // Enter VR, look around with the mouse, keep the canvas the window's size.
-export function setupPage({ renderer, camera, specCam, hub, startSound, pitch: startPitch = -0.2 }) {
+export function setupPage({ renderer, camera, specCam, hub, startSound, pitch: startPitch = -0.2, eyeHeight = EYE_HEIGHT }) {
   const enterButton = document.getElementById('enter');
   if (SPECTATE) {
     document.body.classList.add('spectate');
@@ -408,7 +408,7 @@ export function setupPage({ renderer, camera, specCam, hub, startSound, pitch: s
     const session = await navigator.xr.requestSession('immersive-vr', { optionalFeatures: ['local-floor', 'bounded-floor', 'hand-tracking'] });
     session.addEventListener('end', () => {
       enterButton.textContent = 'Enter VR';
-      camera.position.set(0, EYE_HEIGHT, 0);
+      camera.position.set(0, eyeHeight, 0);
       // The renderer clears isPresenting in its own 'end' handler.
       setTimeout(hub.followScene);
     });
@@ -600,6 +600,23 @@ export function texture(c, rx, ry) {
   return tex;
 }
 
+// Splits text over lines that fit `width`, shrinking the font until at most
+// `maxLines` are needed. Leaves the font set on `g`.
+export function fitText(g, text, width, maxLines, size, minSize) {
+  for (;;) {
+    g.font = `600 ${size}px -apple-system, Segoe UI, Roboto, sans-serif`;
+    const lines = [''];
+    for (const word of text.split(/\s+/)) {
+      const line = lines[lines.length - 1];
+      const longer = line ? `${line} ${word}` : word;
+      if (!line || g.measureText(longer).width <= width) lines[lines.length - 1] = longer;
+      else lines.push(word);
+    }
+    if ((lines.length <= maxLines && lines.every((l) => g.measureText(l).width <= width)) || size <= minSize) return { lines, size };
+    size -= 4;
+  }
+}
+
 export function box(w, h, d, x, y, z) {
   return new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(x, y, z);
 }
@@ -641,6 +658,22 @@ export function mulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+const ear = new THREE.Vector3();
+const facing = new THREE.Vector3();
+const up = new THREE.Vector3();
+const turn = new THREE.Quaternion();
+// Puts the ears where the user's head is, so voices come from their place.
+export function moveEars(ctx, camera) {
+  const { listener } = ctx;
+  if (!listener.positionX) return;
+  camera.getWorldPosition(ear);
+  camera.getWorldDirection(facing);
+  up.set(0, 1, 0).applyQuaternion(camera.getWorldQuaternion(turn));
+  [listener.positionX.value, listener.positionY.value, listener.positionZ.value] = ear.toArray();
+  [listener.forwardX.value, listener.forwardY.value, listener.forwardZ.value] = facing.toArray();
+  [listener.upX.value, listener.upY.value, listener.upZ.value] = up.toArray();
 }
 
 // A looping noise source: white, or brown for low rumbles like wind.

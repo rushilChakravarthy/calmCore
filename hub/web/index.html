@@ -12,6 +12,7 @@
     <nav id="scenes" class="scenes" aria-label="Scene">
       <button type="button" data-scene="heights" disabled>Heights</button>
       <button type="button" data-scene="speaking" disabled>Public speaking</button>
+      <button type="button" data-scene="interview" disabled>Job interview</button>
     </nav>
     <span id="link" class="pill off">Connecting to hub…</span>
   </header>
@@ -123,9 +124,63 @@
     <details>
       <summary>If something goes wrong</summary>
       <ul>
-        <li><b>Questions appear but aren't spoken:</b> Download the voices under <b>Voices and listening</b>, and tap the page on the Quest once before entering VR. You can also tick <b>Play the audience's voices on this Mac too</b>.</li>
+        <li><b>Questions appear but aren't spoken:</b> Download the voices under <b>Voices and listening</b>, and tap the page on the Quest once before entering VR. You can also tick <b>Play the voices on this Mac too</b>.</li>
         <li><b>Headset shows "Waiting for the therapist's console":</b> it lost the Mac for 6 seconds. Check the Wi-Fi and that the Terminal running the hub is still open.</li>
         <li><b>Live view says it's waiting for the headset:</b> the scene isn't open on the Quest. If the user is still in the other scene in VR, they see a calm room: pulling the trigger leaves VR, and the new scene opens by itself.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section class="card guide" data-for="interview" hidden>
+    <h2>How to run a session</h2>
+    <details open>
+      <summary>Before the session</summary>
+      <ol>
+        <li>Mac and Quest on the same Wi-Fi (a phone hotspot works anywhere).</li>
+        <li>Put a steady chair without wheels in the middle of the play area. The user sits for the whole interview.</li>
+        <li>In the Quest Browser, open the <code>https://…:8443/interview</code> address above. First time: <b>Advanced</b>, then <b>Proceed</b>.</li>
+        <li>Agree which job they're applying for and type it in. A few words about their studies or projects make the questions fit better.</li>
+        <li>Leave the panel on <b>Nobody</b> and <b>Friendly</b> before the user puts the headset on.</li>
+        <li>Agree a stop signal: saying "stop", or squeezing both grip buttons.</li>
+        <li>Ask for a starting distress rating (0–10) and tap it under Session.</li>
+      </ol>
+    </details>
+    <details open>
+      <summary>Tell the user</summary>
+      <ul>
+        <li>Press <b>Allow microphone</b>, sit down, then press <b>Enter VR</b>. You'll be at a table in a meeting room.</li>
+        <li>Not facing the table? Look straight ahead and press either stick in.</li>
+        <li>Answer out loud, in your own words. It's fine to think first, or to say you don't know and what you would do.</li>
+        <li><b>Both grip buttons</b> pause at any time. You'll see a calm room.</li>
+      </ul>
+    </details>
+    <details open>
+      <summary>During the session</summary>
+      <ol>
+        <li>Start in the empty room. Then bring in one friendly interviewer and wait a moment before anything is asked.</li>
+        <li>Press <b>Start the interview</b>. The interviewer welcomes the user, asks the questions and says goodbye without your help.</li>
+        <li>For the next round, change one thing: more interviewers, a harder mood, or more questions. Wait until the distress rating has dropped by about half first.</li>
+        <li>Ask for a rating before and after each round. Each one is logged with the panel at that moment.</li>
+        <li>Stuck on a question? Press <b>Move on</b>.</li>
+        <li>If a rating is 8 or more, or they ask to stop: press <b>Pause</b> (or Space). Only you can resume.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>After the session</summary>
+      <ol>
+        <li>Set the panel to <b>Nobody</b> and pause, before they take the headset off.</li>
+        <li>Ask for a final rating.</li>
+        <li>Go through <b>Questions and answers</b> together. The notes come from a small AI model and can be wrong.</li>
+        <li>The ratings and answers are on this page until the hub is stopped. Copy them if you need to keep them.</li>
+      </ol>
+    </details>
+    <details>
+      <summary>If something goes wrong</summary>
+      <ul>
+        <li><b>Start the interview is greyed out:</b> type the job, bring in at least one interviewer, and check that <b>AI interviewers</b> says Ready.</li>
+        <li><b>Questions appear but aren't spoken:</b> download the voices under <b>Voices and listening</b>, and tap the page on the Quest once before entering VR.</li>
+        <li><b>Answers aren't heard:</b> the live view says if the microphone isn't allowed. You can type what they answered instead.</li>
+        <li><b>Headset shows "Waiting for the therapist's console":</b> it lost the Mac for 6 seconds. Check the Wi-Fi and that the Terminal running the hub is still open.</li>
       </ul>
     </details>
   </section>
@@ -161,52 +216,61 @@
         <span id="headset-control-text">Let the person in the headset change the height (A = up, B = down)</span></label>
       <p class="hint" data-for="heights">The headset fades to black and back at the new height, half a second after you stop moving the slider. The roof has no railings. The plank sticks out 4 m past the front edge.</p>
       <p class="hint" data-for="speaking" hidden>The headset fades to black and back with the new audience, half a second after you stop moving the slider. People sit front and centre first.</p>
+      <p class="hint" data-for="interview" hidden>The headset fades to black and back with the new panel, half a second after you stop moving the slider. The lead interviewer sits straight across from the user.</p>
     </section>
 
-    <section class="card" data-for="speaking" hidden>
-      <h2>Audience</h2>
+    <section class="card" data-for="speaking interview" hidden>
+      <h2><span data-for="speaking" hidden>Audience</span><span data-for="interview" hidden>Interviewers</span></h2>
       <h3>How they behave</h3>
       <div id="moods" class="levels">
         <button type="button" data-mood="friendly" title="Smile, nod, look at the speaker" disabled>Friendly</button>
         <button type="button" data-mood="neutral" title="Polite, attentive, no strong reactions" disabled>Neutral</button>
-        <button type="button" data-mood="bored" title="Phones, whispering, looking away, dozing off" disabled>Bored</button>
+        <button type="button" data-mood="bored" title="Phones, looking away, little interest" disabled>Bored</button>
         <button type="button" data-mood="tough" title="Arms crossed, frowning, shaking heads" disabled>Tough</button>
       </div>
-      <button id="applaud" type="button" disabled>👏 Applause</button>
+      <button id="applaud" type="button" data-for="speaking" hidden disabled>👏 Applause</button>
 
-      <h3><label for="topic">Topic of the talk</label></h3>
-      <input id="topic" type="text" maxlength="120" placeholder="For example: why our campus needs more trees">
-      <p class="hint">Shown on the screen behind the speaker.</p>
+      <h3><label for="topic"><span data-for="speaking" hidden>Topic of the talk</span><span data-for="interview" hidden>Job they're applying for</span></label></h3>
+      <input id="topic" type="text" maxlength="120">
+      <p class="hint" data-for="speaking" hidden>Shown on the screen behind the speaker.</p>
 
       <h3>Voices and listening <span id="speech-state" class="pill">Checking…</span></h3>
       <button id="speech-install" type="button" hidden>Download</button>
-      <label class="check"><input id="listen" type="checkbox" disabled> Listen to the speaker through their microphone</label>
+      <label class="check"><input id="listen" type="checkbox" disabled> Listen to the user through their microphone</label>
       <p id="speech-hint" class="hint"></p>
 
-      <h3>AI audience <span id="ai-state" class="pill">Checking…</span></h3>
-      <label for="said" class="hint">What the speaker has said so far (filled in while listening, or type it)</label>
+      <h3><span data-for="speaking" hidden>AI audience</span><span data-for="interview" hidden>AI interviewers</span> <span id="ai-state" class="pill">Checking…</span></h3>
+      <label for="said" class="hint"><span data-for="speaking" hidden>What the speaker has said so far (filled in while listening, or type it)</span><span data-for="interview" hidden>About the candidate: studies, projects, experience (optional, no name needed)</span></label>
       <textarea id="said" rows="3" maxlength="4000"></textarea>
       <div class="ai-actions">
         <button id="suggest" type="button" disabled>Write questions</button>
-        <label class="check"><input id="auto-ask" type="checkbox" disabled> Let the audience ask by itself</label>
+        <label class="check" data-for="speaking" hidden><input id="auto-ask" type="checkbox" disabled> Let the audience ask by itself</label>
+      </div>
+      <div class="ai-actions interview" data-for="interview" hidden>
+        <button id="start-interview" type="button" class="primary" disabled>Start the interview</button>
+        <label>with <select id="interview-length">
+          <option value="3">3 questions</option>
+          <option value="5" selected>5 questions</option>
+          <option value="8">8 questions</option>
+        </select></label>
       </div>
       <p id="ai-hint" class="hint"></p>
 
-      <h3><label for="question">Question from the audience</label></h3>
+      <h3><label for="question"><span data-for="speaking" hidden>Question from the audience</span><span data-for="interview" hidden>Ask a question yourself</span></label></h3>
       <form id="ask-form" class="ask">
         <input id="question" type="text" maxlength="300" placeholder="Type a question, or pick one below" autocomplete="off">
         <button type="submit" disabled>Ask</button>
       </form>
       <p id="ask-hint" class="hint">Someone raises a hand, stands up and asks it.</p>
       <ul id="suggestions" class="suggestions"></ul>
-      <label class="check"><input id="read-aloud" type="checkbox"> Play the audience's voices on this Mac too</label>
+      <label class="check"><input id="read-aloud" type="checkbox"> Play the voices on this Mac too</label>
     </section>
 
-    <section class="card" data-for="speaking" hidden>
+    <section class="card" data-for="speaking interview" hidden>
       <h2>Questions and answers <span id="phase" class="pill" hidden></span></h2>
       <div id="asking" class="asking" hidden>
         <form id="answer-form" class="ask">
-          <input id="answer" type="text" maxlength="2000" placeholder="Or type what they answered" autocomplete="off" aria-label="The speaker's answer">
+          <input id="answer" type="text" maxlength="2000" placeholder="Or type what they answered" autocomplete="off" aria-label="The user's answer">
           <button type="submit">Send</button>
         </form>
         <div class="ai-actions">
@@ -214,7 +278,7 @@
           <button id="answered" type="button">Move on</button>
         </div>
       </div>
-      <p id="talk-hint" class="hint">Every question, what the speaker answered and what the audience made of it appears here. It is gone when the hub stops.</p>
+      <p id="talk-hint" class="hint">Every question, what the user answered and what the person who asked made of it appears here. It is gone when the hub stops.</p>
       <div id="talks"></div>
     </section>
 

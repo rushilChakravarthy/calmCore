@@ -1,7 +1,8 @@
 // The front of the audience in the public speaking scene: seated people who
 // breathe, blink, look at the speaker, nod, get bored, raise a hand, stand up
 // to ask a question into a microphone and clap. The hundreds behind them are
-// in crowd.js.
+// in crowd.js. The interviewers in the job interview are the same people, but
+// they sit at a table, take notes and speak from their seats.
 //
 // Everyone is drawn with instancing (one draw call per body part, however
 // many people there are), so a full room stays light enough for the Quest.
@@ -18,6 +19,7 @@ const STAND_FORWARD = 0.2;
 const HAND_UP_S = 2.5; // the hand is up this long before they stand and ask
 const SPEAK_AT_S = 3.3;
 const APPLAUSE_S = 6;
+const AT_TABLE_SPEAK_S = 0.9; // someone at a table only has to look up
 
 // Elbow and hand of the left arm (x > 0) for each pose, from the hips.
 const ARMS = {
@@ -28,6 +30,10 @@ const ARMS = {
   raised: [[0.27, 0.7, 0.03], [0.23, 0.95, 0.04]],
   side: [[0.26, 0.21, -0.02], [0.23, -0.02, 0.08]],
   mic: [[0.25, 0.26, 0.1], [0.055, 0.47, 0.17]],
+  // At a table: forearms on it, or a pen on the notepad (the right hand).
+  table: [[0.26, 0.25, 0.14], [0.09, 0.325, 0.37]],
+  write: [[0.26, 0.25, 0.14], [0.06, 0.335, 0.35]],
+  phoneAtTable: [[0.25, 0.26, 0.12], [0.045, 0.36, 0.33]],
   clap: [[0.24, 0.27, 0.13], [0.03, 0.36, 0.3]],
 };
 const SHOULDER = [0.17, 0.45, 0];
@@ -39,12 +45,19 @@ const HABITS = {
   bored: { watch: 1.3, away: 2, phone: 4, whisper: 1.5, doze: 1.2, chin: 0.8 },
   tough: { watch: 5, shake: 1.3, chin: 1, whisper: 0.5 },
 };
+const TABLE_HABITS = {
+  friendly: { watch: 6, nod: 3, notes: 1.2 },
+  neutral: { watch: 5, nod: 0.8, notes: 3, chin: 1 },
+  bored: { watch: 1.3, away: 2, phone: 3, notes: 0.7, chin: 1.2 },
+  tough: { watch: 5, notes: 2.5, shake: 0.9, chin: 1 },
+};
 const SMILE = { friendly: 1, neutral: 0.2, bored: 0.05, tough: -0.7 };
 const ARMS_CROSSED = { friendly: 0.05, neutral: 0.2, bored: 0.3, tough: 0.8 };
 
 export const SKIN = [0xf0cdb0, 0xe2b48f, 0xc98f66, 0xb47a50, 0x95603c, 0x6f4329, 0x4d2e1d];
 export const HAIR = [0x17120f, 0x1f1713, 0x2b1d14, 0x3c2718, 0x59391f, 0x8a8580, 0x9c7440];
 export const TOPS = [0x2f4256, 0x5c2f33, 0x3f4a37, 0xb0aa9e, 0x26272c, 0x574a5e, 0x7a5a3c, 0x4a6468, 0xb9b9bd, 0x2f3248, 0x74474a, 0x56604c, 0x1c1d21, 0x3b3d44];
+export const SUITS = [0x2a3140, 0x33363d, 0x1f2430, 0x4b4f58, 0x3b2f33, 0x2f3f47];
 export const TROUSERS = [0x23262e, 0x2c3a52, 0x4a4238, 0x3a3a3c, 0x6b6355];
 export const SCARVES = [0x3d5a73, 0x7d3f4f, 0x2e2e34, 0x9c8a6a, 0x4d7265];
 
@@ -148,7 +161,11 @@ function glassesGeometry() {
 // ---------------------------------------------------------------- audience --
 
 // `seats`: [{ x, y, z, yaw }], best seats first; they fill up in that order.
-export function createAudience({ seats, rand }) {
+// `atTable`: they sit at a table 74 cm high, 30 cm in front of their hips.
+export function createAudience({ seats, rand, tops = TOPS, atTable = false }) {
+  const HABITS_HERE = atTable ? TABLE_HABITS : HABITS;
+  const REST = atTable ? 'table' : 'lap';
+  const speakAt = atTable ? AT_TABLE_SPEAK_S : SPEAK_AT_S;
   const MAX = seats.length;
   const group = new THREE.Group();
   const pick = (list) => list[Math.floor(rand() * list.length)];
@@ -195,7 +212,7 @@ export function createAudience({ seats, rand }) {
       skin: new THREE.Color(pick(SKIN)),
       hair: new THREE.Color(style === HEADSCARF ? pick(SCARVES) : pick(HAIR)),
       brow: new THREE.Color(pick(HAIR.slice(0, 4))),
-      top: new THREE.Color(pick(TOPS)),
+      top: new THREE.Color(pick(tops)),
       trousers: new THREE.Color(pick(TROUSERS)),
       glasses: rand() < 0.25,
       phase: rand() * 100,
@@ -203,7 +220,7 @@ export function createAudience({ seats, rand }) {
       // What they're doing, and where each moving part is right now.
       doing: 'watch', until: rand() * 4, side: 1, awayYaw: 0,
       yaw: 0, pitch: 0, roll: 0, lean: 0, stand: 0, smile: 0, lids: 1, blinkAt: rand() * 5,
-      points: ['lap', 'lap'].flatMap((name, s) => ARMS[name].map(([x, y, z]) => new THREE.Vector3(s ? -x : x, y, z))),
+      points: [REST, REST].flatMap((name, s) => ARMS[name].map(([x, y, z]) => new THREE.Vector3(s ? -x : x, y, z))),
     };
   });
 
@@ -235,7 +252,7 @@ export function createAudience({ seats, rand }) {
 
   // `question` is { id, seat, phase } or null.
   function setState({ mood, question }) {
-    if (mood && HABITS[mood] && mood !== state.mood) {
+    if (mood && HABITS_HERE[mood] && mood !== state.mood) {
       state.mood = mood;
       // A new mood shows within a couple of seconds, not all at once.
       for (const p of people) p.until = Math.min(p.until, clock + rand() * 2);
@@ -254,7 +271,7 @@ export function createAudience({ seats, rand }) {
   }
 
   function decide(p) {
-    const habits = HABITS[state.mood];
+    const habits = HABITS_HERE[state.mood];
     let r = rand() * Object.values(habits).reduce((a, b) => a + b);
     for (const [name, weight] of Object.entries(habits)) {
       r -= weight;
@@ -306,7 +323,7 @@ export function createAudience({ seats, rand }) {
     const askedFor = clock - state.askedAt;
     const clapping = clock < state.applauseUntil && !asking;
     const doing = asking || clapping ? 'watch' : p.doing;
-    const other = state.asker && !asking && askedFor > HAND_UP_S && !state.listening && p.crossed < 0.65 ? state.asker : null;
+    const other = state.asker && !asking && askedFor > (atTable ? 0.3 : HAND_UP_S) && !state.listening && p.crossed < 0.65 ? state.asker : null;
 
     // Where to look: the speaker, the person asking, or somewhere else.
     headPosition(p, headAt);
@@ -319,7 +336,7 @@ export function createAudience({ seats, rand }) {
     let roll = 0;
     let lean = -0.04;
     let lids = 1;
-    let left = p.crossed < ARMS_CROSSED[state.mood] ? 'crossed' : 'lap';
+    let left = p.crossed < ARMS_CROSSED[state.mood] ? 'crossed' : REST;
     let right = left;
     if (left === 'crossed') lean = -0.12;
     switch (doing) {
@@ -331,12 +348,17 @@ export function createAudience({ seats, rand }) {
         roll = p.side * 0.08;
         break;
       case 'away': if (!other) { yaw = p.awayYaw; pitch = -0.05; } break;
-      case 'phone': left = right = 'phone'; yaw = 0; pitch = 0.6; lean = 0.06; break;
+      case 'phone': left = right = atTable ? 'phoneAtTable' : 'phone'; yaw = 0; pitch = 0.6; lean = 0.06; break;
+      case 'notes': left = 'table'; right = 'write'; yaw *= 0.3; pitch = 0.55; lean = 0.09; break;
       case 'whisper': yaw = p.side * 1.15; pitch = 0.05; roll = -p.side * 0.12; break;
       case 'doze': yaw = p.side * 0.1; pitch = 0.42 + 0.06 * Math.sin(clock * 0.8 + p.phase); lids = 0.05; lean = 0.03; break;
     }
     let stand = 0;
-    if (asking) {
+    if (asking && atTable) {
+      left = right = REST;
+      lean = 0.05;
+      if (state.listening && Math.sin(clock * 0.9) > 0.4) pitch += 0.06 * Math.sin(clock * 6);
+    } else if (asking) {
       if (askedFor < SPEAK_AT_S) right = 'raised';
       if (askedFor > HAND_UP_S) stand = 1;
       if (askedFor < HAND_UP_S) left = 'lap';
@@ -366,6 +388,10 @@ export function createAudience({ seats, rand }) {
       ARMS[name].forEach(([x, y, z], j) => {
         target.set(s ? -x : x, y, z);
         if (name === 'crossed' && s && j) target.z += 0.035; // one arm over the other
+        if (name === 'write' && s && j) { // the pen moves along the lines
+          target.x += 0.045 * Math.sin(clock * 0.9 + p.phase);
+          target.z += 0.008 * Math.sin(clock * 13 + p.phase);
+        }
         if (name === 'clap' && j) target.x += (s ? -1 : 1) * 0.05 * (1 + Math.sin(clock * (17 + p.crossed * 5) + p.phase));
         p.points[s * 2 + j].lerp(target, name === 'clap' ? 1 - Math.exp(-dt * 25) : k);
       });
@@ -444,7 +470,7 @@ export function createAudience({ seats, rand }) {
     get count() { return state.count; },
     get mood() { return state.mood; },
     // The person asking, once they are on their feet and ready to speak.
-    askerReady: () => !!state.asker && clock - state.askedAt >= SPEAK_AT_S,
+    askerReady: () => !!state.asker && clock - state.askedAt >= speakAt,
     askerHead: (out) => headPosition(state.asker, out),
     // How far the asker's mouth is open, 0 to 1.
     setVoice(value) { state.voice = value; },

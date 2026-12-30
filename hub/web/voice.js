@@ -51,10 +51,9 @@ export function speakInBrowser(text, woman, done = () => {}) {
   };
 }
 
-// The hall's loudspeakers: plays a line from where the person stands, with
-// the echo of a large room.
-export function createLoudspeaker(ctx) {
-  const seconds = 1.6;
+// Plays a line from where the person is, with the echo of the room: by
+// default that of a large hall.
+export function createLoudspeaker(ctx, { seconds = 1.6, echoLevel = 0.16 } = {}) {
   const echo = ctx.createBuffer(2, ctx.sampleRate * seconds, ctx.sampleRate);
   for (let c = 0; c < 2; c++) {
     const data = echo.getChannelData(c);
@@ -63,7 +62,7 @@ export function createLoudspeaker(ctx) {
   const room = ctx.createConvolver();
   room.buffer = echo;
   const wet = ctx.createGain();
-  wet.gain.value = 0.16;
+  wet.gain.value = echoLevel;
   room.connect(wet).connect(ctx.destination);
 
   const loading = new Map(); // url -> promise of the decoded sound

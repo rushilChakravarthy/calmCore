@@ -1,5 +1,5 @@
-// The audience of the public speaking scene: how it behaves, who asks what,
-// and the conversation that follows.
+// The audience of the public speaking scene and the panel of the job
+// interview: how they behave, who asks what, and the conversation that follows.
 //
 // One question goes like this:
 //   asking     someone raises a hand, stands up and says it
@@ -9,6 +9,10 @@
 //              the answer was weak, what is still missing
 // The therapist can step in at every point, and everything waits while the
 // session is paused.
+//
+// A whole interview is a row of these: the lead interviewer welcomes the
+// candidate and asks about them, the panel takes turns, and the lead says
+// goodbye after the last question.
 
 import 'dart:async';
 import 'dart:math';
@@ -42,9 +46,10 @@ class _Turn {
 
 /// One person's question and everything said about it.
 class _Exchange {
-  _Exchange(this.id, this.seat);
+  _Exchange(this.id, this.seat, this.setting);
 
   final int id;
+  final Setting setting;
 
   /// Who asks, counted from the best seat. They always have the same voice.
   final int seat;
@@ -76,6 +81,17 @@ class _Exchange {
   };
 }
 
+/// What the therapist chose, kept for each setting.
+class _Setup {
+  String mood = 'friendly';
+
+  /// Of the talk, or the job.
+  String topic = '';
+
+  /// What was said in the talk, or what is known about the candidate.
+  String said = '';
+}
+
 class AudienceSession {
   AudienceSession({
     required this.ai,
@@ -83,6 +99,7 @@ class AudienceSession {
     required this.autoAskAfter,
     required this.answerQuiet,
     required this.isOpen,
+    required this.setting,
     required this.people,
     required this.isPaused,
     required this.changed,
@@ -101,8 +118,9 @@ class AudienceSession {
   /// How long the speaker is quiet before an answer counts as finished.
   final Duration answerQuiet;
 
-  /// True in the speaking scene.
+  /// True in a scene where people ask questions.
   final bool Function() isOpen;
+  final Setting Function() setting;
 
   /// How many people are in the room. None in another scene.
   final int Function() people;
@@ -114,9 +132,12 @@ class AudienceSession {
   /// Something only the console shows changed.
   final void Function() notify;
 
-  String _mood = 'friendly';
-  String _topic = '';
-  String _said = '';
+  final _setups = {for (final s in Setting.values) s: _Setup()};
+  _Setup get _setup => _setups[setting()]!;
+  String get _mood => _setup.mood;
+  String get _topic => _setup.topic;
+  String get _said => _setup.said;
+  bool get _interview => setting() == Setting.interview;
 
   String get mood => _mood;
 
@@ -133,13 +154,14 @@ class AudienceSession {
   /// The sound of a line, for the headset.
   Uint8List? clip(String name) => _clips[name];
 
-  /// Changes how the audience behaves, the topic on the room's screen, and
-  /// what the speaker has [said], which only the AI model reads.
+  /// Changes how the people behave, the topic of the talk or the job, and what
+  /// the speaker has [said] or is known about the candidate, which only the AI
+  /// model reads.
   void set({String? mood, String? topic, String? said}) {
     final before = (_mood, _topic, _said);
-    if (mood != null && kAudienceMoods.contains(mood)) _mood = mood;
-    if (topic != null) _topic = clipText(topic, 120);
-    if (said != null) _said = _lastPart(said.trim());
+    if (mood != null && kAudienceMoods.contains(mood)) _setup.mood = mood;
+    if (topic != null) _setup.topic = clipText(topic, 120);
+    if (said != null) _setup.said = _lastPart(said.trim());
     if (before != (_mood, _topic, _said)) _forgetWritten();
     changed();
     _planAutoAsk();
@@ -154,7 +176,11 @@ class AudienceSession {
     if (line.isEmpty || isPaused() || people() == 0) return;
     _endExchange();
     final id = ++_exchangeSeq;
-    final exchange = _Exchange(id, (id * 7 + 2) % min(people(), kAskers));
+    // Interviewers take turns, starting with the lead.
+    final int seat = _interview
+        ? _turnsTaken++ % people()
+        : (id * 7 + 2) % min(people(), kAskers);
+    final exchange = _Exchange(id, seat, setting());
     _now = exchange;
     _asked.add(line);
     if (_asked.length > 15) _asked.removeAt(0);
@@ -313,6 +339,7 @@ class AudienceSession {
         answer.text == heard;
     try {
       final verdict = await ai.judge(
+        setting: exchange.setting,
         topic: _topic,
         question: turns.first.text,
         answer: heard,
@@ -401,6 +428,9 @@ class AudienceSession {
   // talk itself.
   void _writeDown(Int16List samples) {
     final exchange = _now;
+    final setup = _setup;
+    // In an interview only answers are written down.
+    if (exchange == null && _interview) return;
     _transcribing++;
     notify();
     _transcripts = _transcripts.then((_) async {
@@ -409,7 +439,7 @@ class AudienceSession {
         _speechProblem = '';
         if (text.isEmpty) return;
         if (exchange == null) {
-          _said = _lastPart('$_said $text'.trim());
+          setup.said = _lastPart('${setup.said} $text'.trim());
         } else if (_now == exchange && exchange.phase != AskPhase.asking) {
           _addAnswer(exchange, text);
         }
@@ -452,11 +482,28 @@ class AudienceSession {
   /// True while the audience asks questions by itself.
   bool get autoAsk => _autoAsk;
 
+  // The interview now going on: how many questions it has, and how many of
+  // them are still to come.
+  int _length = 0;
+  int _left = 0;
+  int _turnsTaken = 0;
+
   /// Lets the audience ask its own questions, written by the AI model: one at
   /// a time, [autoAskAfter] after the room is free. It waits while paused,
   /// with an empty room, or while the speaker talks.
-  void setAutoAsk(bool value) {
+  ///
+  /// In the interview scene this starts a whole interview of [questions]
+  /// questions, or stops it.
+  void setAutoAsk(bool value, {int questions = 5}) {
     if (value && (ai == null || !isOpen())) return;
+    if (value && _interview) {
+      if (_autoAsk) return;
+      _endExchange();
+      _length = _left = questions.clamp(1, 12);
+      _turnsTaken = 0;
+      _asked.clear();
+      changed();
+    }
     _autoAsk = value;
     _aiProblem = '';
     _forgetWritten();
@@ -482,47 +529,86 @@ class AudienceSession {
   void _planAutoAsk() {
     _autoTimer?.cancel();
     if (_canAutoAsk) {
-      _autoTimer = Timer(autoAskAfter, () => unawaited(_autoAskNext()));
+      // Interviewers don't wait as long as a hall does.
+      final wait = _interview ? autoAskAfter * 0.3 : autoAskAfter;
+      _autoTimer = Timer(wait, () => unawaited(_autoAskNext()));
     }
   }
 
   Future<void> _autoAskNext() async {
-    if (_autoWriting) return; // that call plans the next one when it ends
-    if (_written.isEmpty) {
-      final writtenFor = _writtenFor;
-      _autoWriting = true;
-      notify();
-      try {
-        final questions = await ai!.write(
-          topic: _topic,
-          said: _said,
-          mood: _mood,
-          asked: List.of(_asked),
-        );
-        if (writtenFor == _writtenFor) {
-          _written.addAll(questions.where((q) => !_asked.contains(q)));
-        }
-      } on AudienceAiException catch (e) {
-        if (writtenFor == _writtenFor) {
-          _autoAsk = false;
-          _aiProblem = e.message;
-        }
-      } finally {
-        _autoWriting = false;
-        notify();
-      }
+    if (_interview && _left == _length) {
+      _left--;
+      ask(
+        "Hello, and welcome. Thank you for coming in today. Let's start with "
+        'you: could you tell ${people() == 1 ? 'me' : 'us'} a little about '
+        'yourself?',
+      );
+      // While they answer, the model thinks of the rest.
+      if (_left > 0) await _write();
+      _planAutoAsk();
+      return;
     }
+    if (_interview && _left == 0) {
+      _sayGoodbye();
+      return;
+    }
+    if (_autoWriting) return; // that call plans the next one when it ends
+    if (_written.isEmpty) await _write();
     // Much can have changed while the model was writing.
     if (_canAutoAsk && _written.isNotEmpty) {
+      _left--;
       ask(_written.removeAt(0));
     } else {
       _planAutoAsk();
     }
   }
 
+  /// Has the model write questions. Stops asking if it can't.
+  Future<void> _write() async {
+    final writtenFor = _writtenFor;
+    _autoWriting = true;
+    notify();
+    try {
+      final questions = await ai!.write(
+        setting: setting(),
+        topic: _topic,
+        said: _said,
+        mood: _mood,
+        asked: List.of(_asked),
+        count: _interview ? max(_left, 1) : AudienceAi.batch,
+      );
+      if (writtenFor == _writtenFor) {
+        _written.addAll(questions.where((q) => !_asked.contains(q)));
+      }
+    } on AudienceAiException catch (e) {
+      if (writtenFor == _writtenFor) {
+        _autoAsk = false;
+        _aiProblem = e.message;
+      }
+    } finally {
+      _autoWriting = false;
+      notify();
+    }
+  }
+
+  /// The lead interviewer ends the interview.
+  void _sayGoodbye() {
+    _autoAsk = false;
+    final exchange = _Exchange(++_exchangeSeq, 0, setting())..closing = true;
+    _now = exchange;
+    unawaited(
+      _say(
+        exchange,
+        "That's everything we wanted to ask. Thank you for your time today. "
+        "We'll be in touch soon. Goodbye.",
+      ),
+    );
+  }
+
   /// Questions for the therapist to pick from.
   Future<List<String>> suggest({required String topic, required String said}) =>
       ai!.write(
+        setting: setting(),
         topic: clipText(topic, 300),
         said: _lastPart(said),
         mood: _mood,
@@ -554,7 +640,10 @@ class AudienceSession {
 
   void leaveScene() {
     setAutoAsk(false);
-    finish();
+    _endExchange();
+    _turnsTaken = _length = _left = 0;
+    _asked.clear();
+    changed();
   }
 
   void stop() {
@@ -590,6 +679,9 @@ class AudienceSession {
     'auto': _autoAsk,
     'writing': _autoWriting,
     'problem': _aiProblem,
+    // In an interview: how far it is.
+    'questions': _length,
+    'asked': _length - _left,
   };
 
   Map<String, dynamic> speechState() => {
@@ -603,7 +695,8 @@ class AudienceSession {
 
   List<Map<String, dynamic>> conversations() => [
     ?_now?.toJson(),
-    for (final e in _past) e.toJson(),
+    for (final e in _past)
+      if (e.setting == setting()) e.toJson(),
   ];
 
   /// The end of a long text is what the audience remembers.

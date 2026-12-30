@@ -16,9 +16,10 @@
   };
   Object.assign(ui, {
     scenes: $('scenes'), liveLink: $('live-link'), levelTitle: $('level-title'), headsetControlText: $('headset-control-text'),
-    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'),     answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
+    moods: $('moods'), applaud: $('applaud'), topic: $('topic'), asking: $('asking'), answered: $('answered'), askForm: $('ask-form'), question: $('question'), askHint: $('ask-hint'),
     suggestions: $('suggestions'), said: $('said'), suggest: $('suggest'), autoAsk: $('auto-ask'), aiState: $('ai-state'), aiHint: $('ai-hint'), readAloud: $('read-aloud'),
     speechState: $('speech-state'), speechInstall: $('speech-install'), speechHint: $('speech-hint'), listen: $('listen'),
+    startInterview: $('start-interview'), interviewLength: $('interview-length'),
     phase: $('phase'), answerForm: $('answer-form'), answer: $('answer'), answerDone: $('answer-done'), talks: $('talks'),
   });
   // What intensity 0..1 means in each scene. `max` is the same as in the
@@ -40,14 +41,34 @@
       text: (n) => (n === 0 ? 'Empty' : `${n} 👤`),
       control: 'Let the person in the headset change the audience (A = more, B = fewer)',
       levels: [[0, 'Empty'], [1, '1 person'], [5, '5'], [15, '15'], [40, '40'], [100, '100'], [250, '250'], [500, '500 · full']],
+      topic: 'For example: why our campus needs more trees',
+      asks: 'Someone raises a hand, stands up and asks it.',
+      firstLineAfter: 3300, // ms: they raise a hand and stand up first
+      people: (n) => (n === 0 ? 'Empty room' : `${n} ${n === 1 ? 'person' : 'people'}`),
+    },
+    interview: {
+      title: 'Interviewers',
+      max: 5, // people
+      text: (n) => (n === 0 ? 'Nobody' : `${n} 👤`),
+      control: 'Let the person in the headset change the panel (A = more, B = fewer)',
+      levels: [[0, 'Nobody'], [1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']],
+      topic: 'For example: junior web developer',
+      asks: 'The next interviewer asks it.',
+      firstLineAfter: 900,
+      people: (n) => (n === 0 ? 'Nobody there' : `${n} ${n === 1 ? 'interviewer' : 'interviewers'}`),
     },
   };
-  const READY_QUESTIONS = {
+  const READY_QUESTIONS = { speaking: {
     friendly: ['What made you choose this topic?', 'Could you give us an example?', 'What was the most surprising thing you learned?'],
     neutral: ['Could you explain the main point once more?', 'How does this affect people in their daily lives?', 'What would you do next?'],
     bored: ['Sorry, what was the topic again?', 'Is there much more to come?', 'Can you sum that up in one sentence?'],
     tough: ['What evidence do you have for that?', 'Why should we believe this would work?', 'Hasn\u2019t this been tried before, and failed?'],
-  };
+  }, interview: {
+    friendly: ['Could you tell us a little about yourself?', 'What interests you about this job?', 'What are you proud of having done?'],
+    neutral: ['What are your strengths, and what are you working on?', 'Tell us about a time you solved a problem in a team.', 'Where would you like to be in a few years?'],
+    bored: ['So, why this job?', 'What did you study?', 'Anything else we should know?'],
+    tough: ['Why should we choose you and not someone with more experience?', 'Tell us about a mistake you made. What did it cost?', 'What would you do if you disagreed with your manager?'],
+  } };
   const ICONS = { quest: '🥽', phone: '📱', tool: '🛠️' };
 
   let socket = null;
@@ -121,7 +142,10 @@
     if (name === shownScene) return;
     shownScene = name;
     const { title, control, levels, max } = SCENES[name];
-    for (const e of document.querySelectorAll('[data-for]')) e.hidden = e.dataset.for !== name;
+    for (const e of document.querySelectorAll('[data-for]')) e.hidden = !e.dataset.for.split(' ').includes(name);
+    ui.topic.placeholder = SCENES[name].topic || '';
+    suggested = null;
+    aiNote = '';
     for (const b of ui.scenes.children) b.setAttribute('aria-pressed', b.dataset.scene === name);
     ui.liveLink.href = `/${name}?spectate`; // the live view itself follows the hub
     ui.levelTitle.textContent = title;
@@ -142,19 +166,24 @@
   }
 
   function renderAudience() {
+    if (state.scene === 'heights') {
+      stopLine();
+      return;
+    }
+    const here = SCENES[state.scene];
     const { mood, topic, question } = state.audience;
     for (const b of ui.moods.children) b.classList.toggle('on', b.dataset.mood === mood);
     if (document.activeElement !== ui.topic) ui.topic.value = topic;
 
-    const people = Math.round(state.intensity * SCENES.speaking.max);
+    const people = Math.round(state.intensity * here.max);
     const canAsk = isOpen() && !state.paused && people > 0;
     ui.applaud.disabled = !canAsk;
     ui.askForm.querySelector('button').disabled = !canAsk;
-    ui.askHint.textContent = canAsk ? 'Someone raises a hand, stands up and asks it.'
+    ui.askHint.textContent = canAsk ? here.asks
       : state.paused ? 'Resume the session to ask a question.' : 'Add at least one person to ask a question.';
     ui.asking.hidden = !question;
 
-    const list = suggested || READY_QUESTIONS[mood];
+    const list = suggested || READY_QUESTIONS[state.scene][mood];
     const key = JSON.stringify([list, canAsk]);
     if (ui.suggestions.dataset.key !== key) { // rebuilt only on change, so clicks aren't lost
       ui.suggestions.dataset.key = key;
@@ -188,7 +217,6 @@
 
   function playLine({ turn, audio, text, seat }) {
     stopLine();
-    // Before the first line they raise a hand and stand up.
     spokenTimer = setTimeout(async () => {
       if (audio) {
         const player = new Audio(audio);
@@ -197,11 +225,11 @@
       } else {
         stopLine = (await voice).speakInBrowser(text, seat % 2 === 0);
       }
-    }, turn === 1 ? 3300 : 0);
+    }, turn === 1 ? SCENES[shownScene].firstLineAfter : 0);
     stopLine = () => clearTimeout(spokenTimer);
   }
 
-  const PHASES = { asking: 'Audience speaking', listening: 'Waiting for the answer', judging: 'Thinking about the answer' };
+  const PHASES = { asking: 'Speaking', listening: 'Waiting for the answer', judging: 'Thinking about the answer' };
   const QUALITY = { yes: '✓ Answered', partly: '◐ Partly answered', no: '✗ Not answered' };
 
   // The question being asked and the earlier ones, as conversations.
@@ -239,8 +267,8 @@
     ui.listen.checked = speech.listen;
     ui.listen.disabled = !isOpen() || !ready;
     ui.speechHint.textContent = speech.problem ? speech.problem
-      : speech.state === 'unsupported' ? 'This needs a Mac with an Apple chip. The audience uses the browser\u2019s own voice, and you can type the answers.'
-      : speech.state === 'missing' ? 'Natural voices for the audience, and hearing what the speaker answers. Free, and it all stays on this Mac. Until then the browser\u2019s own voice is used, if it has one.'
+      : speech.state === 'unsupported' ? 'This needs a Mac with an Apple chip. People use the browser\u2019s own voice, and you can type the answers.'
+      : speech.state === 'missing' ? 'Natural voices, and hearing what the user answers. Free, and it all stays on this Mac. Until then the browser\u2019s own voice is used, if it has one.'
       : speech.state === 'downloading' ? 'You can go on working.'
       : 'On the Quest, press Allow microphone before Enter VR. Speech is turned into text on this Mac, in English, and the sound isn\u2019t kept.';
   }
@@ -257,16 +285,23 @@
     ui.autoAsk.checked = ai.auto;
     ui.autoAsk.disabled = !isOpen() || (!ai.auto && (!ready || !hasTopic));
 
+    const interview = state.scene === 'interview';
+    ui.startInterview.disabled = !isOpen() || (!ai.auto && (!ready || !hasTopic || people === 0 || paused));
+    ui.startInterview.textContent = ai.auto ? 'Stop the interview' : 'Start the interview';
+    ui.interviewLength.disabled = ai.auto;
+
     ui.aiHint.textContent = ai.problem ? ai.problem
       : ai.state === 'notRunning' ? 'Open the Ollama app on this Mac, or install it from ollama.com. Ready-made questions still work.'
       : ai.state === 'notDownloaded' ? `Run this once in Terminal: ollama pull ${ai.model}`
-      : !hasTopic ? 'Type the topic of the talk first.'
+      : !hasTopic ? interview ? 'Type the job first.' : 'Type the topic of the talk first.'
+      : interview && ai.auto ? `Question ${ai.asked} of ${ai.questions}. ${paused ? 'Waiting: the session is paused.' : people === 0 ? 'Waiting: nobody is there.' : ai.asked === ai.questions ? 'They say goodbye after this one.' : 'If you stop, they finish this one and ask no more.'}`
+      : interview && people === 0 ? 'Bring in at least one interviewer to start.'
       : ai.auto ? (paused ? 'Waiting: the session is paused.'
         : people === 0 ? 'Waiting: the room is empty.'
         : audience.question ? 'The next question comes about 8 seconds after this one is done.'
         : ai.writing ? 'Thinking of questions…' : state.speech.speaking ? 'Waiting until the speaker is quiet.' : 'Someone will ask a question soon.')
       : writing ? 'Writing questions. The first time takes longer, while the model loads.'
-      : aiNote || `${ai.model} runs on this Mac: free, offline, and nothing leaves it. It writes questions, judges the answers and replies. When the audience asks by itself, you don't see a question before it is asked.`;
+      : aiNote || `${ai.model} runs on this Mac: free, offline, and nothing leaves it. It writes questions, judges the answers and replies. ${interview ? 'During an interview' : 'When the audience asks by itself,'} you don't see a question before it is asked.`;
   }
 
   function ask(text) {
@@ -278,7 +313,8 @@
   function levelText(e) {
     const s = SCENES[e.scene];
     const n = Math.round(e.intensity * s.max);
-    return e.scene === 'speaking' ? (n === 0 ? 'Empty room' : `${n} ${n === 1 ? 'person' : 'people'}, ${e.mood}`) : s.text(n);
+    if (!s.people) return s.text(n);
+    return n === 0 ? s.people(n) : `${s.people(n)}, ${e.mood}`;
   }
 
   function render() {
@@ -383,6 +419,11 @@
     // The topic goes along in case it was typed and not sent yet.
     if (ui.autoAsk.checked) send('audience.set', { topic: ui.topic.value, said: ui.said.value });
     send('audience.auto', { enabled: ui.autoAsk.checked });
+  });
+  ui.startInterview.addEventListener('click', () => {
+    const start = !state.ai.auto;
+    if (start) send('audience.set', { topic: ui.topic.value, said: ui.said.value });
+    send('audience.auto', { enabled: start, questions: Number(ui.interviewLength.value) });
   });
   ui.headsetControl.addEventListener('change', () => send('session.headsetControl', { enabled: ui.headsetControl.checked }));
   ui.pause.addEventListener('click', () => send(state && state.paused ? 'session.resume' : 'session.pause'));

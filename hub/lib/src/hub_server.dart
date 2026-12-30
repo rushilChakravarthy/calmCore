@@ -52,7 +52,7 @@ class SudsEntry {
   /// The scene the user was in, which says what [intensity] means.
   final String scene;
 
-  /// How the audience behaved, in the public speaking scene only.
+  /// How the audience or the interviewers behaved. Null in the heights scene.
   final String? mood;
 }
 
@@ -75,10 +75,14 @@ class HubServer {
       speech: speech,
       autoAskAfter: autoAskAfter,
       answerQuiet: answerQuiet,
-      isOpen: () => _scene == SceneName.speaking,
-      people: () => _scene == SceneName.speaking
-          ? (_intensity * kMaxAudience).round()
-          : 0,
+      isOpen: () => _scene != SceneName.heights,
+      setting: () =>
+          _scene == SceneName.interview ? Setting.interview : Setting.talk,
+      people: () => switch (_scene) {
+        SceneName.speaking => (_intensity * kMaxAudience).round(),
+        SceneName.interview => (_intensity * kMaxPanel).round(),
+        _ => 0,
+      },
       isPaused: () => _paused,
       changed: _broadcastAudience,
       notify: _notify,
@@ -90,7 +94,7 @@ class HubServer {
   /// Null: no HTTPS.
   final SecurityContext? tls;
 
-  /// The public speaking scene's audience.
+  /// The public speaking scene's audience, or the interviewers.
   late final AudienceSession audience;
 
   /// Port for HTTPS and wss. Use 0 in tests.
@@ -351,7 +355,7 @@ class HubServer {
         intensity: _intensity,
         source: source,
         scene: _scene,
-        mood: _scene == SceneName.speaking ? audience.mood : null,
+        mood: _scene == SceneName.heights ? null : audience.mood,
       ),
     );
     if (_suds.length > 500) _suds.removeAt(0);
@@ -496,6 +500,10 @@ class HubServer {
         'scene.js',
         'speaking.html',
         'speaking.js',
+        'interview.html',
+        'interview.js',
+        'room.js',
+        'questions.js',
         'audience.js',
         'crowd.js',
         'hall.js',
@@ -515,6 +523,7 @@ class HubServer {
       '/device' || '/device/' => 'device.html',
       '/heights' => 'scene.html',
       '/speaking' => 'speaking.html',
+      '/interview' => 'interview.html',
       final p => Uri.decodeComponent(p.substring(1)),
     };
     final allowed = isPublicFile(rel) || _consoleAllowed(request);
@@ -589,7 +598,11 @@ class HubServer {
           said: said is String ? said : null,
         );
       case MsgType.audienceAuto:
-        audience.setAutoAsk(msg.payload['enabled'] == true);
+        final questions = msg.payload['questions'];
+        audience.setAutoAsk(
+          msg.payload['enabled'] == true,
+          questions: questions is int ? questions : 5,
+        );
       case MsgType.audienceListen:
         audience.setListen(msg.payload['enabled'] == true);
       case MsgType.audienceAsk:

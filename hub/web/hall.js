@@ -2,7 +2,7 @@
 // carpet on the stage, a big screen behind the speaker and 14 curved, rising
 // rows of seats. Everything is still, so it is merged into a few draw calls.
 import * as THREE from 'three';
-import { box, canvas, makeNoise, mergeGeometries, std, texture } from './shared.js';
+import { box, canvas, fitText, makeNoise, mergeGeometries, std, texture } from './shared.js';
 
 // The stage floor is y = 0; the speaker starts at the origin, facing -z.
 const STAGE = { x: 7, front: -2.6, back: 3.4 };
@@ -273,21 +273,4 @@ export function createHall({ world, seats, rand }) {
   }
 
   return { ceiling, showTopic };
-}
-
-// Splits text over lines that fit `width`, shrinking the font until at most
-// `maxLines` are needed. Leaves the font set on `g`.
-export function fitText(g, text, width, maxLines, size, minSize) {
-  for (;;) {
-    g.font = `600 ${size}px -apple-system, Segoe UI, Roboto, sans-serif`;
-    const lines = [''];
-    for (const word of text.split(/\s+/)) {
-      const line = lines[lines.length - 1];
-      const longer = line ? `${line} ${word}` : word;
-      if (!line || g.measureText(longer).width <= width) lines[lines.length - 1] = longer;
-      else lines.push(word);
-    }
-    if ((lines.length <= maxLines && lines.every((l) => g.measureText(l).width <= width)) || size <= minSize) return { lines, size };
-    size -= 4;
-  }
 }

@@ -789,6 +789,166 @@ void main() {
     });
   });
 
+  group('job interview', () {
+    late HttpServer ollama;
+    late HubServer hub;
+    late FakeSpeech speech;
+    final prompts = <String>[];
+    var questions = ['One?', 'Two?'];
+    var status = 200;
+
+    setUp(() async {
+      prompts.clear();
+      questions = ['One?', 'Two?'];
+      status = 200;
+      ollama = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      ollama.listen((request) async {
+        if (request.uri.path != '/api/chat') {
+          await request.response.close();
+          return;
+        }
+        final body =
+            jsonDecode(await utf8.decodeStream(request))
+                as Map<String, dynamic>;
+        prompts.add(jsonEncode(body['messages']));
+        final writes = (body['format']['properties'] as Map).containsKey(
+          'questions',
+        );
+        request.response.statusCode = status;
+        request.response.write(
+          jsonEncode({
+            'message': {
+              'content': jsonEncode(
+                writes
+                    ? {'questions': questions}
+                    : {
+                        'answers': 'yes',
+                        'support': true,
+                        'missing': '',
+                        'thanks': 'Good to hear.',
+                        'pushback': 'x',
+                      },
+              ),
+            },
+          }),
+        );
+        await request.response.close();
+      });
+      speech = FakeSpeech();
+      hub = HubServer(
+        port: 0,
+        ai: AudienceAi(server: Uri.parse('http://127.0.0.1:${ollama.port}')),
+        speech: speech,
+        autoAskAfter: const Duration(milliseconds: 40),
+        answerQuiet: const Duration(seconds: 1),
+      );
+      await hub.start();
+      hub.setScene(SceneName.interview);
+      hub.audience.set(topic: 'Junior web developer', said: 'Built a shop');
+      hub.setIntensity(3 / kMaxPanel);
+    });
+    tearDown(() async {
+      await hub.dispose();
+      await ollama.close(force: true);
+    });
+
+    Map<String, dynamic>? question() =>
+        hub.audience.toDevice()['question'] as Map<String, dynamic>?;
+
+    Future<void> lineSaid() async {
+      await waitFor(() => question()?['audio'] != null);
+      hub.audience.lineSaid(question()!['id'], question()!['turn']);
+    }
+
+    /// The candidate answers, and the interviewer is content.
+    Future<void> answered() async {
+      await lineSaid();
+      hub.audience.answer('An answer');
+      await waitFor(() => hub.audience.question == 'Good to hear.');
+      await lineSaid();
+    }
+
+    test('goes from a welcome to a goodbye, taking turns', () async {
+      hub.audience.setAutoAsk(true, questions: 3);
+      final seats = <Object?>[];
+      await waitFor(() => question() != null);
+      expect(hub.audience.question, contains('could you tell us a little'));
+      seats.add(question()!['seat']);
+      await answered();
+      for (final expected in ['One?', 'Two?']) {
+        await waitFor(() => hub.audience.question == expected);
+        seats.add(question()!['seat']);
+        await answered();
+      }
+      expect(seats, [0, 1, 2]);
+      await waitFor(() => question() != null);
+      expect(hub.audience.question, contains('Goodbye'));
+      expect(question()!['seat'], 0);
+      expect(hub.audience.autoAsk, isFalse);
+      await lineSaid();
+      expect(question(), isNull, reason: 'nobody waits for an answer');
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      expect(question(), isNull);
+
+      final ai = hub.consoleState()['ai'] as Map;
+      expect((ai['questions'], ai['asked']), (3, 3));
+      final writing = prompts.where((p) => p.contains('You write questions'));
+      expect(writing, hasLength(1), reason: 'written during the first answer');
+      expect(writing.single, contains('The job: Junior web developer'));
+      expect(writing.single, contains('Built a shop'));
+      expect(prompts.last, contains('You play one interviewer'));
+      expect(prompts.last, contains("The candidate's answer"));
+    });
+
+    test('a pause holds the interview, and only answers are heard', () async {
+      speech.words.add('Not an answer');
+      hub.audience.sound(tone(1));
+      hub.audience.sound(silence(1));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(speech.words, hasLength(1));
+      expect((hub.consoleState()['ai'] as Map)['said'], 'Built a shop');
+
+      hub
+        ..setPaused(true)
+        ..audience.setAutoAsk(true);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(question(), isNull);
+      hub.setPaused(false);
+      await waitFor(() => question() != null);
+      hub.audience.setAutoAsk(false);
+      await answered();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(question(), isNull, reason: 'the therapist stopped it');
+    });
+
+    test('a failing model stops it and says why', () async {
+      status = 500;
+      hub.audience.setAutoAsk(true);
+      await waitFor(() => !hub.audience.autoAsk);
+      expect(
+        (hub.consoleState()['ai'] as Map)['problem'],
+        contains('error (500)'),
+      );
+      expect(hub.audience.question, contains('welcome'));
+    });
+
+    test('keeps its own settings and conversations', () async {
+      hub.audience.set(mood: 'tough');
+      hub.audience.ask('Why this job?');
+      hub.reportSuds(6);
+      expect(hub.sudsLog.last.mood, 'tough');
+      hub.setScene(SceneName.speaking);
+      expect(hub.audience.question, isNull);
+      expect(hub.audience.mood, 'friendly');
+      expect(hub.audience.toDevice()['topic'], '');
+      expect(hub.audience.conversations(), isEmpty);
+      hub.setScene(SceneName.interview);
+      expect(hub.audience.mood, 'tough');
+      expect(hub.audience.toDevice()['topic'], 'Junior web developer');
+      expect(hub.audience.conversations(), hasLength(1));
+    });
+  });
+
   test('voices come out equally loud', () {
     double level(Uint8List wav) {
       final data = ByteData.sublistView(wav, 44);

@@ -20,17 +20,19 @@
 // On a computer: drag to look, W A S D to walk.
 //
 // The hall is in hall.js, the people in audience.js (the front) and crowd.js
-// (everyone else), voices and the microphone in voice.js.
+// (everyone else), asking and listening in questions.js, voices and the
+// microphone in voice.js.
 // Pausing, the calm room and the lost-link rule are in shared.js.
 import * as THREE from 'three';
 import { createAudience } from './audience.js';
 import { createCrowd } from './crowd.js';
-import { createHall, fitText, hallSeats, walkable } from './hall.js';
-import { createLoudspeaker, createMicrophone, speakInBrowser } from './voice.js';
+import { createHall, hallSeats, walkable } from './hall.js';
+import { createQuestions } from './questions.js';
+import { createLoudspeaker } from './voice.js';
 import {
   SPECTATE, EYE_HEIGHT, createHands, createHubLink, createLevelFader, createPoseSender,
   createSpectator, createWalker, makeCalmRoom, makeFade, makeRenderer, makeTextPanel,
-  mulberry32, noiseSource, requestLevel, setupPage, texture,
+  moveEars, mulberry32, noiseSource, requestLevel, setupPage,
 } from './shared.js';
 
 const MAX_AUDIENCE = 500; // people at intensity 1, same as the console and the hub
@@ -147,120 +149,12 @@ const updateCount = createLevelFader({
 
 let latest = { mood: 'friendly', topic: '', listen: false, question: null };
 let sound = null; // once the page may play sound
+const questions = createQuestions({ world, people: audience, hub, state: () => latest, loudspeaker: () => sound?.loudspeaker });
 
 function applyAudience(next) {
   latest = next;
   audience.setState(next);
-  // Load the sound while the person is still standing up.
-  if (next.question?.audio) sound?.loudspeaker.load(next.question.audio);
-}
-
-// The question in writing, over the head of the person asking.
-const bubble = (() => {
-  const c = document.createElement('canvas');
-  c.width = 1024;
-  c.height = 384;
-  const g = c.getContext('2d');
-  const map = texture(c, 1, 1);
-  const mesh = new THREE.Mesh(
-    new THREE.PlaneGeometry(1, 0.375).translate(0, 0.1875, 0),
-    new THREE.MeshBasicMaterial({ map, transparent: true, depthTest: false, toneMapped: false }),
-  );
-  mesh.renderOrder = 900;
-  mesh.visible = false;
-  world.add(mesh);
-  const at = new THREE.Vector3();
-  let shown = null;
-  return {
-    show(question, viewer) {
-      mesh.visible = !!question;
-      if (!question) return;
-      const line = `${question.id}.${question.turn}`;
-      if (shown !== line) {
-        shown = line;
-        g.clearRect(0, 0, 1024, 384);
-        const { lines, size } = fitText(g, question.text, 920, 5, 60, 34);
-        const h = Math.min(350, lines.length * size * 1.22 + 50);
-        const top = 352 - h;
-        g.fillStyle = 'rgba(255,255,255,0.94)';
-        g.beginPath();
-        g.roundRect(12, top, 1000, h, 36);
-        g.moveTo(486, 350);
-        g.lineTo(512, 382);
-        g.lineTo(538, 350);
-        g.fill();
-        g.fillStyle = '#17262b';
-        g.textAlign = 'center';
-        g.textBaseline = 'middle';
-        lines.forEach((line, i) => g.fillText(line, 512, top + h / 2 + (i - (lines.length - 1) / 2) * size * 1.22));
-        map.needsUpdate = true;
-      }
-      audience.askerHead(at);
-      mesh.position.set(at.x, at.y + 0.2, at.z);
-      // The same reading size from the front row to the back.
-      mesh.scale.setScalar(0.36 * viewer.distanceTo(at));
-      mesh.lookAt(viewer.x, mesh.position.y, viewer.z);
-    },
-  };
-})();
-
-let line = null; // the line being said: { key, stop, level }
-let saidKey = ''; // the last line that was said to the end
-const seated = new THREE.Vector3();
-
-function stopLine() {
-  line?.stop();
-  line = null;
-}
-
-function updateQuestion(t, viewer, calmNow) {
-  const q = latest.question;
-  const ready = q && audience.askerReady();
-  bubble.show(ready ? q : null, viewer);
-  const key = q ? `${q.id}.${q.turn}` : '';
-  // A line cut off by a pause is said again from the start.
-  if (line && (calmNow || line.key !== key || q.phase !== 'asking')) stopLine();
-  // `audio` is null while the hub is still making the sound.
-  if (ready && !calmNow && !line && key !== saidKey && q.phase === 'asking' && q.audio !== null) {
-    line = say(q, key, t);
-  }
-  audience.setVoice(line ? line.level(t) : 0);
-}
-
-function say(q, key, t0) {
-  const mouth = (t) => 0.55 + 0.45 * Math.sin(t * 0.017) * Math.sin(t * 0.0053);
-  if (SPECTATE) { // only shows it: the headset has the sound
-    const until = t0 + 600 + q.text.split(/\s+/).length * 330;
-    return { key, stop() {}, level: (t) => (t < until ? mouth(t) : 0) };
-  }
-  const done = () => {
-    saidKey = key;
-    line = null;
-    hub.send('audience.said', { id: q.id, turn: q.turn });
-  };
-  const inBrowser = () => ({ key, stop: speakInBrowser(q.text, q.seat % 2 === 0, done), level: mouth });
-  if (!q.audio || !sound) return inBrowser();
-  audience.askerHead(seated);
-  return { key, ...sound.loudspeaker.play(q.audio, seated, done, () => { line = inBrowser(); }) };
-}
-
-const mic = createMicrophone({
-  // Not while paused, and not while someone in the audience is talking.
-  wanted: () => latest.listen && !hub.calm() && latest.question?.phase !== 'asking',
-  send: hub.sendSound,
-  changed: showMic,
-});
-const micButton = document.getElementById('mic');
-function showMic(state) {
-  micButton.textContent = {
-    off: 'Allow microphone', on: 'Microphone on', blocked: 'Microphone blocked in the browser', unavailable: 'No microphone here',
-  }[state];
-  micButton.disabled = state === 'on' || state === 'unavailable';
-}
-if (!SPECTATE) {
-  micButton.addEventListener('click', () => mic.start());
-  showMic(mic.state);
-  mic.startIfAllowed();
+  questions.prepare();
 }
 
 // ------------------------------------------------------------------- sound --
@@ -302,22 +196,9 @@ function startSound() {
   };
 }
 
-const ear = new THREE.Vector3();
-const facing = new THREE.Vector3();
-const up = new THREE.Vector3();
-const turn = new THREE.Quaternion();
-
 function updateSound(t, calmNow) {
   if (!sound) return;
-  const listener = sound.ctx.listener;
-  if (listener.positionX) { // where the user's ears are, for the voices
-    camera.getWorldPosition(ear);
-    camera.getWorldDirection(facing);
-    up.set(0, 1, 0).applyQuaternion(camera.getWorldQuaternion(turn));
-    [listener.positionX.value, listener.positionY.value, listener.positionZ.value] = ear.toArray();
-    [listener.forwardX.value, listener.forwardY.value, listener.forwardZ.value] = facing.toArray();
-    [listener.upX.value, listener.upY.value, listener.upZ.value] = up.toArray();
-  }
+  moveEars(sound.ctx, camera);
   const now = sound.ctx.currentTime;
   const full = Math.sqrt(people / MAX_AUDIENCE);
   const restless = { friendly: 0.25, neutral: 0.3, bored: 1, tough: 0.5 }[audience.mood];
@@ -331,7 +212,7 @@ function updateSound(t, calmNow) {
 
 const sendPose = createPoseSender({
   hub, renderer, camera, hands, fade,
-  extra: () => ({ count: people, mic: mic.state, sound: !!sound }),
+  extra: () => ({ count: people, mic: questions.micState(), sound: !!sound }),
 });
 const spectator = createSpectator({ scene, start: new THREE.Vector3(0, EYE_HEIGHT, 0), above: 17 });
 
@@ -347,7 +228,7 @@ function updateSpectator(dt, t) {
   spectator.update(dt);
   const calmNow = !!p && p.calm;
   updatePeople(dt, spectator.head.p);
-  updateQuestion(t, spectator.camera.position, calmNow);
+  questions.update(t, spectator.camera.position, calmNow);
   world.visible = !calmNow;
   hall.ceiling.visible = spectator.mode !== 'above';
   calm.visible = calmNow;
@@ -402,7 +283,7 @@ renderer.setAnimationLoop((t) => {
   const viewer = walker.headWorld();
   // Nobody moves on while paused: a question waits for the session to resume.
   if (!calmNow) updatePeople(dt, viewer);
-  updateQuestion(t, viewer, calmNow);
+  questions.update(t, viewer, calmNow);
   updateSound(t, calmNow);
 
   world.visible = !calmNow;

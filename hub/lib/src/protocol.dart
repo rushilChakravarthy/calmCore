@@ -59,17 +59,21 @@ abstract final class MsgType {
 abstract final class SceneName {
   static const heights = 'heights';
   static const speaking = 'speaking';
-  static const all = {heights, speaking};
+  static const interview = 'interview';
+  static const all = {heights, speaking, interview};
 }
 
 /// People in the public speaking hall at intensity 1.
 const int kMaxAudience = 500;
 
+/// Interviewers in the job interview at intensity 1.
+const int kMaxPanel = 5;
+
 /// The people at the front are drawn in full and can stand up and ask. The
 /// scene seats a woman, a man, a woman and so on, so the voice always fits.
 const int kAskers = 44;
 
-/// How the audience behaves in the public speaking scene.
+/// How the audience, or the interviewers, behave.
 const Set<String> kAudienceMoods = {'friendly', 'neutral', 'bored', 'tough'};
 
 /// Device roles a client can announce in `hello`.

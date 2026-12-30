@@ -118,6 +118,9 @@ output { width: 64px; }
 [hidden] { display: none !important; }
 .scenes { display: flex; gap: 6px; margin-right: auto; margin-left: 12px; }
 .scenes button[aria-pressed=true], .levels button.on { background: var(--accent); color: var(--card); }
+select { font: inherit; color: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+button.primary { background: var(--accent); color: var(--card); font-weight: 600; }
+.interview { margin-top: 10px; }
 input[type=text], textarea {
   width: 100%; font: inherit; color: inherit; padding: 8px 10px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg);
